@@ -383,6 +383,10 @@ deploy/coolify.sh ssh 'node /opt/agent-office/bin/agent-office.js accounts invit
 
 The full list is in [docs/controls.md](docs/controls.md).
 
+## Neko Chin Facebook marketing
+
+The [Neko Chin marketing setup](docs/nekochin-marketing.md) adds a lead, a caption writer, and a designer at desks 10–12. They share a post queue, render Vietnamese artwork with Playwright, and hand reviewed packages to Poke for publication.
+
 ## Development
 
 ```bash
