@@ -107,11 +107,11 @@ test('reasoning effort joins Claude for DeepSeek Harness', () => {
   assert.match(validateWorkerEffort('agent', 'custom', 'high') ?? '', /Claude Code, OpenCode, Codex, Grok, Muse, DeepSeek Harness or Pi/);
 });
 
-test('every provider the office knows the CLI of takes a model and (but for Cursor) an effort, with the fields to pick them', () => {
+test('providers have fields for model and effort selection or explain where their settings come from', () => {
   for (const provider of AGENT_PROVIDERS) {
     const meta = PROVIDER_META[provider];
-    if (provider === 'custom') {
-      // A custom --agent is run as it is: the hire dialog says where its model comes from instead.
+    if (provider === 'custom' || provider === 'gemini') {
+      // These use their CLI settings, which the hire dialog explains.
       assert.equal(meta.validModel, undefined);
       assert.equal(meta.takesEffort, undefined);
       assert.ok(meta.unpicked);
