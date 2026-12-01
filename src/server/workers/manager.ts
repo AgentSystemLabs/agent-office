@@ -28,6 +28,7 @@ import { flushScreens, fullScreens, newTerm, offlineBanner, screenText, type Hea
 import type { HookEnv, OpenedPr, RepoSource, RunAs, Worker, WorkerContext, WorkerEvents, WorkerHandle } from './types.js';
 import { clamp, safeEq, truncate } from './util.js';
 import { COLORS, NAMES, newWorker } from './worker.js';
+import { renameWorker } from './names.js';
 import { WorkerTrees, lostMessage } from './worktree.js';
 
 const SCREEN_INTERVAL_MS = 250;
@@ -533,6 +534,7 @@ export class WorkerManager {
     return this.prs.link(id, pr);
   }
 
+  rename(id: string, name: string) { const w = this.workers.get(id); return w ? renameWorker(this.workers.values(), w, name, () => (this.emitUpdate(w), this.persist())) : 'No such worker'; } // see renameWorker in names.ts
   resize(id: string, cols: number, rows: number) {
     const w = this.workers.get(id);
     // A DSH worker has no PTY to resize, but its terminal still fits the window it's shown in.

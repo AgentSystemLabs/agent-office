@@ -1,6 +1,7 @@
 // The workers list in the sidebar: every worker on your floor, what it's on, and what it has spent.
 // One that needs you goes to the top, in red, saying what it's asking and for how long.
 
+import type { WorkerInfo } from '../../shared/protocol';
 import { needyFirst } from '../nextup';
 import { store } from '../state';
 import { DESK_BY_ID } from '../../shared/layout';
@@ -8,7 +9,8 @@ import { $, h, STATUS_LABEL, timeAgo } from './dom';
 import { usageLabel, usageTitle } from './usage';
 import { providerLabel, providerUsageState, providerWaitingLabel, resolvedProvider, modelBadge } from './provider';
 
-export function renderWorkers(onOpen: (id: string) => void) {
+/** `onRename`, when given, puts a ✏️ on each hired worker's row (not the board agents'). */
+export function renderWorkers(onOpen: (id: string) => void, onRename?: (w: WorkerInfo) => void) {
   const ul = $('workers');
   ul.replaceChildren();
   const workers = needyFirst(store.workers.values());
@@ -30,6 +32,9 @@ export function renderWorkers(onOpen: (id: string) => void) {
         h('span.dot', { style: `background:${w.color}` }),
         h('span.name', {}, w.name, sub ? h('span.sub', {}, sub) : null,
           usageState === 'tracked' && w.usage ? h('span.cost', { title: usageTitle(w.usage, providerKind) }, usageLabel(w.usage, providerKind)) : null),
+        onRename && !DESK_BY_ID.get(w.deskId)?.station
+          ? h('button.rename', { type: 'button', title: `Rename ${w.name}`, 'aria-label': `Rename ${w.name}`, onclick: (e: Event) => (e.stopPropagation(), onRename(w)) }, '✏️')
+          : null,
         w.lost ? h('span.pill.lost', { title: 'Its worktree was deleted outside agent-office: open it to fix it' }, 'worktree deleted') : h('span.pill', { class: w.status }, asking ? 'NEEDS YOU' : (STATUS_LABEL[w.status] ?? w.status)),
         ask,
       ),

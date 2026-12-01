@@ -22,6 +22,7 @@ import { renderTitle } from '../../shared/title';
 import { store } from '../../state';
 import { $ } from '../../ui/dom';
 import { openExpand } from '../../ui/floorplan';
+import { renameWorkerDialog } from '../../ui/rename-worker';
 import { renderWorkers } from '../../ui/workers-panel';
 import { renderLimits } from '../../ui/limits';
 import { modelBadge, providerLabel } from '../../ui/provider';
@@ -194,7 +195,7 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     arrangeSeats();
     // Whoever's waiting on someone lines up for the throne, the one who's waited longest first.
     court?.line(waitingInOrder(store.workers.values()).filter(inCourt).map((w) => w.id));
-    renderWorkers((id) => parts.waiting.openWorkerTerminal(id));
+    renderWorkers((id) => parts.waiting.openWorkerTerminal(id), (w) => renameWorkerDialog(net, w));
     parts.waiting.renderWaiting();
     parts.notifier.sync(store.workers);
     renderTitle();

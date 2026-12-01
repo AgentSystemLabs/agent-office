@@ -195,6 +195,8 @@ export type WorkerClientMsg =
   | { t: 'station.prompt'; deskId: string; prompt: string }
   /** Push a worktree worker's branch and open a pull request for it, drafted from its task. */
   | { t: 'worker.pr'; workerId: string }
+  /** Gives a worker another name (see WorkerManager.rename); its branch and worktree keep theirs. */
+  | { t: 'worker.rename'; workerId: string; name: string }
   | { t: 'term.input'; workerId: string; data: string }
   /** You're typing into that terminal (a keystroke or a paste, not the terminal answering itself); sent about once a second. */
   | { t: 'term.typing'; workerId: string }

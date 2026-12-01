@@ -98,6 +98,15 @@ export const workerHandlers = {
       ctx.toastFloor(floor, `🌿 ${who} rebuilt ${whose}${notes.length ? ` — ${notes.join('; ')}` : ''}`);
     })();
   },
+  'worker.rename'(ctx, c, msg) {
+    const w = workerOf(ctx, msg.workerId);
+    if (!w) return;
+    const old = w.info.name;
+    const err = w.floor.workers.rename(w.wid, str(msg.name, 200));
+    if (err) return ctx.warn(c, err);
+    const now = w.floor.workers.get(w.wid)?.name;
+    if (now && now !== old) ctx.toastFloor(w.floor, `${c.peer.name} renamed ${old} to ${now}`);
+  },
   'worker.attach'(ctx, c, msg) {
     const who = c.peer.name;
     const w = workerOf(ctx, msg.workerId);
