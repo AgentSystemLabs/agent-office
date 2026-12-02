@@ -466,6 +466,23 @@ test('workers can be renamed: unique on the floor, trimmed, capped, shells keep 
   assert.match(workers.rename('nope', 'Ghost')!, /No such worker/);
 });
 
+test('hiring uses the rename checks and assigns an automatic name for blank input', (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const workers = manager(f, f.claude, []);
+  t.after(() => workers.shutdown());
+
+  const spawn = (desk: number, name: string) => workers.spawn(
+    `desk-${desk}`, 'test', undefined, false, 'agent', undefined, undefined, undefined, undefined, undefined, [], undefined, name,
+  );
+  const named = spawn(1, '  Kancil   Pintar ');
+  assert.equal(typeof named === 'string' ? named : named.name, 'Kancil Pintar');
+  assert.equal(spawn(2, 'kancil pintar'), "There's already a kancil pintar on this floor");
+  assert.equal(spawn(2, 'x'.repeat(25)), 'Names are 24 characters at most');
+  const automatic = spawn(2, '  ');
+  assert.equal(typeof automatic === 'string' ? automatic : automatic.name, 'Pixel');
+});
+
 test('workers reject reasoning effort for providers without one and unknown levels', (t) => {
   const f = fixture();
   t.after(() => f.close());

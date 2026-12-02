@@ -2,16 +2,14 @@
 // name (unique on the floor, MAX_WORKER_NAME at most) and tells everyone; a refusal comes back as a toast.
 
 import type { WorkerInfo } from '../../shared/protocol';
+import { MAX_WORKER_NAME } from '../../shared/worker-names';
 import type { Net } from '../net';
 import { h, openModal } from './dom';
-
-/** Same as MAX_WORKER_NAME on the server (workers/worker.ts). */
-const MAX_NAME = 24;
 
 export function renameWorkerDialog(net: Net, w: WorkerInfo) {
   const shell = w.kind === 'shell';
   const current = w.name.replace(/ 🐚$/, '');
-  const input = h('input', { type: 'text', maxlength: MAX_NAME, placeholder: current, 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+  const input = h('input', { type: 'text', maxlength: MAX_WORKER_NAME, placeholder: current, 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   input.value = current;
   const save = h('button.btn.primary', { type: 'submit' }, 'Rename') as HTMLButtonElement;
   const cancel = h('button.btn', { type: 'button' }, 'Cancel');
