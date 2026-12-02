@@ -218,7 +218,9 @@ export class Person {
   }
 
   setColor(color: string) {
-    this.shirt.color.set(color);
+    const previous = this.shirt.color.getHexString();
+    const next = this.shirt.color.set(color).getHexString();
+    if (this.costume === 'hari-raya' && previous !== next) this.outfit?.set(this.costume, next);
   }
 
   get skinColor(): string {
@@ -237,11 +239,10 @@ export class Person {
   setCostume(theme: Theme | null) {
     if (theme === this.costume) return;
     this.costume = theme;
-    (this.outfit ??= new HolidayOutfit(this.rig)).set(theme);
+    (this.outfit ??= new HolidayOutfit(this.rig)).set(theme, this.shirt.color.getHexString());
     this.dress();
   }
 
-  /** The skin and hair under the costume: hair that would poke through a hat's crown hides under it. */
   private dress() {
     this.skin.color.set(SKIN_TONES[this.look.skin]);
     if (this.costume === 'halloween') this.skin.color.lerp(UNDEAD_SKIN, 0.7);
@@ -249,7 +250,6 @@ export class Person {
     this.hair.visible = !this.costume || !(style === 'Spiky' || style === 'Bun' || style === 'Curly');
   }
 
-  /** Hair is a set of shapes on the head (see styleHair). */
   private buildHair() {
     styleHair(this.hair, this.hairMat, this.look.style);
   }

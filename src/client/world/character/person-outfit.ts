@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Theme } from '../../../shared/protocol';
+import { dressRayaPerson } from '../hari-raya/outfits';
 import { santaHat, warlockHat } from '../costumes';
 import { mesh, toon, toonUnique } from '../toon';
 import { undress } from './props';
@@ -54,10 +55,11 @@ export class HolidayOutfit {
   constructor(private rig: PersonRig) {}
 
   /** Dresses them for `theme`, or back in their own clothes (null). */
-  set(theme: Theme | null) {
+  set(theme: Theme | null, color: string) {
     undress(this.parts);
     if (theme === 'halloween') this.warlock();
     else if (theme === 'christmas') this.santa();
+    else if (theme === 'hari-raya') dressRayaPerson(this.rig, color, (on, item) => this.put(on, item));
     for (const p of this.parts) p.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   }
 
