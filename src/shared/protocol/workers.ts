@@ -177,7 +177,7 @@ export interface JailState {
 export type WorkerClientMsg =
   /** With `issue`, the worker is there for that GitHub issue: it moves to In progress at once, is assigned on GitHub (which keeps it there) and taken off the queue. */
   /** With `repos` (other floors' ids), the worker works in their repositories too, each in a worktree of its own (see WorkerInfo.repos). */
-  | { t: 'worker.spawn'; deskId: string; prompt?: string; worktree?: boolean; kind?: WorkerKind; provider?: AgentProvider; model?: string; effort?: AgentEffort; issue?: number; repos?: string[]; via?: 'herald' }
+  | { t: 'worker.spawn'; deskId: string; name?: string; prompt?: string; worktree?: boolean; kind?: WorkerKind; provider?: AgentProvider; model?: string; effort?: AgentEffort; issue?: number; repos?: string[]; via?: 'herald' }
   | { t: 'worker.resume'; workerId: string }
   | { t: 'worker.kill'; workerId: string; cleanup?: WorktreeCleanup }
   /** Asks what the worker's worktree holds; answered with a `worker.worktree` message. */
@@ -195,6 +195,8 @@ export type WorkerClientMsg =
   | { t: 'station.prompt'; deskId: string; prompt: string }
   /** Push a worktree worker's branch and open a pull request for it, drafted from its task. */
   | { t: 'worker.pr'; workerId: string }
+  /** Gives a worker another name (see WorkerManager.rename); its branch and worktree keep theirs. */
+  | { t: 'worker.rename'; workerId: string; name: string }
   | { t: 'term.input'; workerId: string; data: string }
   /** You're typing into that terminal (a keystroke or a paste, not the terminal answering itself); sent about once a second. */
   | { t: 'term.typing'; workerId: string }
