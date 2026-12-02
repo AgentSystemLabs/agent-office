@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { rayaLobby } from './hari-raya/decorations';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BALCONY, DESKS, DESK_SIZE, EXIT_STAIRS, FLOOR, PLANTS, STREET_Y, WALL_HEIGHT, WINDOWS } from '../../shared/layout';
 import type { Theme } from '../../shared/protocol';
@@ -10,13 +11,8 @@ import { SPOOKY_MOON } from './sky';
 import { mergeByMaterial, mesh, textPlane, toon, toonUnique } from './toon';
 
 /*
- * The building dressed up for a holiday (the costumes are in world/costumes.ts). Halloween puts
- * jack-o'-lanterns everywhere, on the desks, the sills, the counter, the balcony rail and all down
- * the street, with gravestones on the lawn, cobwebs in the corners and bats circling the building
- * and crossing the moon. Christmas turns the potted plants into little decorated trees with presents
- * under them, puts a present on every desk, a big lit tree out front and snowmen in the snow (the
- * sky makes it snow, see Sky.setTheme). Everything's built once and shown for its holiday. What's
- * down on the street goes further down the higher your floor is, as the street does (Office.setLevel).
+ * Office decorations are built once and shown for their holiday. Street decorations move down
+ * with the street when a player changes floors (see Office.setLevel).
  */
 
 const G = STREET_Y;
@@ -469,6 +465,7 @@ export class Holiday {
   theme: Theme | null = null;
   private halloween = new THREE.Group();
   private christmas = new THREE.Group();
+  private raya = rayaLobby();
   private pumpkin: THREE.MeshToonMaterial;
   private pumpkinGlow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>[] = [];
   private treeGlow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>[] = [];
@@ -476,12 +473,12 @@ export class Holiday {
   /** Bats far off round the moon, which ride along with you like the moon does. */
   private moonBats = new THREE.Group();
   private lights: THREE.MeshToonMaterial[];
-  private colliders: Record<Theme, Collider[]> = { halloween: [], christmas: [] };
+  private colliders: Record<Theme, Collider[]> = { halloween: [], christmas: [], 'hari-raya': [] };
   /**
    * Each holiday's things down on the street (and on the landing outside the bottom floor's exit),
    * how far down the street is from the floor you're on, and where their colliders are from the bottom floor.
    */
-  private street: Record<Theme, THREE.Group> = { halloween: new THREE.Group(), christmas: new THREE.Group() };
+  private street = { halloween: new THREE.Group(), christmas: new THREE.Group() };
   private drop = 0;
   private base = new Map<Collider, { top: number; bottom: number }>();
   /** The plants' leaves, and the tree each becomes at Christmas. */
@@ -490,7 +487,7 @@ export class Holiday {
 
   constructor(private office: Office) {
     this.halloween.visible = this.christmas.visible = false;
-    this.group.add(this.halloween, this.christmas);
+    this.group.add(this.halloween, this.christmas, this.raya);
     this.halloween.add(this.street.halloween);
     this.christmas.add(this.street.christmas);
 
@@ -653,6 +650,7 @@ export class Holiday {
     if (theme) colliders.push(...this.colliders[theme]);
     this.halloween.visible = theme === 'halloween';
     this.christmas.visible = theme === 'christmas';
+    this.raya.visible = theme === 'hari-raya';
     for (const p of this.plants) {
       p.tree.visible = theme === 'christmas';
       for (const l of p.leaves) l.visible = theme !== 'christmas';

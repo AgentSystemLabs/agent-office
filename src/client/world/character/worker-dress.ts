@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Theme } from '../../../shared/protocol';
+import { dressRayaWorker } from '../hari-raya/outfits';
 import { GRIME, beardColor, elfBoot, elfHat, elfWorker, zombieWorker, type Beard, type PeasantGarb } from '../costumes';
 import type { WorkerRig } from './rig';
 
@@ -26,6 +27,8 @@ export function dressUp(rig: WorkerRig, theme: Theme | null, color: string, outf
     wear(rig.body, elfHat());
     wear(rig.body, elfWorker(rig.skin));
     for (const f of rig.feet) wear(f, elfBoot());
+  } else if (theme === 'hari-raya') {
+    dressRayaWorker(rig, color, wear);
   }
 }
 
