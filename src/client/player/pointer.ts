@@ -16,6 +16,13 @@ const DRAG_LOOK_SPEED = 0.005;
 const SETTLE_REST = 100;
 const SETTLE_MAX = 150;
 const CENTER = new THREE.Vector2(0, 0);
+/** Above this many pixels in one pointermove event, a movement is a platform glitch, not real mouse motion. */
+const MOVEMENT_SPIKE_PX = 200;
+
+/** Whether a single pointermove's movementX/Y is a bogus jump (see the pointermove listener below) rather than real motion. */
+export function isMovementSpike(dx: number, dy: number): boolean {
+  return Math.abs(dx) > MOVEMENT_SPIKE_PX || Math.abs(dy) > MOVEMENT_SPIKE_PX;
+}
 
 /** Where you look and what steers it: the PlayerController is built on this (see index.ts). */
 export abstract class PlayerInput {
@@ -127,9 +134,11 @@ export abstract class PlayerInput {
           if (rested < SETTLE_REST && now < this.settleUntil) return;
           this.settleUntil = 0;
         }
-        // Some platforms report a bogus huge jump right after locking.
-        const clamp = (v: number) => THREE.MathUtils.clamp(v, -250, 250);
-        this.look(clamp(e.movementX) * LOOK_SPEED, clamp(e.movementY) * LOOK_SPEED);
+        // Chrome/Edge on Windows occasionally report a bogus huge jump in a single event (pointer
+        // acceleration glitch); clamping it still swings the view hard toward the floor or ceiling,
+        // so drop the whole event instead.
+        if (isMovementSpike(e.movementX, e.movementY)) return;
+        this.look(e.movementX * LOOK_SPEED, e.movementY * LOOK_SPEED);
         return;
       }
       if (!this.drag) return;
@@ -245,9 +254,16 @@ export abstract class PlayerInput {
     // Asking uses up the browser's leave to hand the mouse back, whatever it answers.
     this.letGo = false;
     try {
-      // Newer browsers return a promise; older ones report through pointerlockerror.
-      const p = this.dom.requestPointerLock() as unknown as Promise<void> | undefined;
-      p?.catch?.(() => this.refused());
+      // unadjustedMovement turns off the OS/browser mouse acceleration curve, which is the main
+      // source of the bogus big jumps isMovementSpike guards against. Firefox and Safari don't
+      // support it: they either reject with NotSupportedError or (older browsers) just ignore the
+      // argument, so fall back to a plain request when the option is refused.
+      const p = this.dom.requestPointerLock({ unadjustedMovement: true }) as unknown as Promise<void> | undefined;
+      p?.catch?.((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'NotSupportedError') {
+          (this.dom.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => this.refused());
+        } else this.refused();
+      });
     } catch {
       this.lockPending = false;
       this.lockFailed = true;
