@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { TaskCards } from '../src/server/task-cards.js';
+
+test('task cards preserve the parent and handoff history, and reject stale work or premature closure', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'office-task-cards-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manager = { id: 'manager', name: 'Manager' };
+  const codex = { id: 'codex', name: 'Codex' };
+  const claude = { id: 'claude', name: 'Claude' };
+  const antigravity = { id: 'agy', name: 'Antigravity' };
+  const cards = new TaskCards(dir);
+  const parent = cards.create('Ship release verification', 'Build and verify without deploying.', manager, 'Tomás');
+  const child = cards.create('Check the release', 'Report changed artifacts.', codex, 'Manager', parent.id, 'incose-systems-engineering');
+  assert.equal(cards.get(child.id)?.parentId, parent.id);
+  assert.equal(cards.list().find((card) => card.id === child.id)?.parentId, parent.id);
+  assert.throws(() => cards.change(parent.id, 1, { action: 'finish', note: 'All checks pass' }, 'Manager'), /subtasks/);
+  const review = cards.change(child.id, 1, { action: 'handoff', note: 'Review the runbook', owner: claude }, 'Codex');
+  assert.equal(review.owner.name, 'Claude');
+  assert.throws(() => cards.change(child.id, 1, { action: 'block', note: 'Waiting' }, 'Codex'), /changed/);
+  const verify = cards.change(child.id, 2, { action: 'handoff', note: 'Check the browser', evidence: 'release.json', owner: antigravity }, 'Claude');
+  assert.equal(verify.history.at(-1)?.to?.name, 'Antigravity');
+  cards.change(child.id, 3, { action: 'finish', note: 'Check passed', evidence: '12 files verified' }, 'Antigravity');
+  cards.change(parent.id, 1, { action: 'finish', note: 'Independent verification recorded' }, 'Manager');
+  const restarted = new TaskCards(dir);
+  assert.equal(restarted.get(child.id)?.status, 'done');
+  assert.equal(restarted.get(child.id)?.skills, 'incose-systems-engineering');
+  assert.equal(restarted.get(child.id)?.history.length, 4);
+  assert.throws(() => restarted.change(child.id, 4, { action: 'resume', note: 'Recheck' }, 'Manager'), /parent task/);
+});

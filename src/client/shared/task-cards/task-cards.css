@@ -1,0 +1,42 @@
+body.lite .task-space {
+  width: min(calc(100% - 24px), 736px);
+  margin: 12px auto calc(90px + env(safe-area-inset-bottom));
+  scroll-margin-top: 80px;
+  border: 1px solid #b9c8ce;
+  border-radius: 12px;
+  background: #fff;
+  color: #20333e;
+  overflow: hidden;
+}
+.task-header, .task-detail-head, .task-event, .task-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.task-header { padding: 12px 16px; background: #f3f7f8; border-bottom: 1px solid #d7e2e6; }
+.task-header h2 { margin: 0; font-size: 15px; }
+.task-tabs, .task-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.task-space .btn { min-height: 34px; padding: 6px 10px; color: #20333e; background: #fff; border: 1px solid #8ba3ac; border-radius: 6px; box-shadow: none; white-space: normal; text-align: left; }
+.task-space .btn:hover, .task-space .btn[aria-pressed='true'] { background: #e0f2f1; border-color: #477c7b; }
+.task-space .btn.primary { color: #fff; background: #245a62; }
+.task-body { padding: 12px 16px; }
+.task-list, .task-log { list-style: none; margin: 8px 0 0; padding: 0; }
+.task-list li, .task-log li { padding: 8px 0; border-top: 1px solid #d7e2e6; }
+.task-list li:first-child { border-top: 0; }
+.task-empty, .task-meta { color: #4a6573; font-size: 13px; }
+.task-detail h3, .task-detail h4, .task-meta, .task-log p { margin: 0; }
+.task-detail h4 { margin-top: 15px; }
+.task-log { max-height: 320px; overflow: auto; }
+.task-log p, .task-brief { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-form { margin-top: 10px; }
+.task-form fieldset { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.task-form label { display: grid; gap: 3px; margin: 0; font-size: 13px; font-weight: 700; }
+.task-form label[hidden] { display: none; }
+.task-form input, .task-form textarea, .task-form select { width: 100%; min-width: 0; }
+.task-form fieldset > button { justify-self: start; }
+
+body.lite main:has(+ .task-space:not([hidden])) { padding-bottom: 0; }
+body.lite.isometric .task-space { width: min(calc(100% - 24px), 1150px); }
+.lite-bar .task-jump[hidden] { display: none; }
