@@ -4,7 +4,8 @@
 // and the task queue. You're in the office as someone on the 2D view (PeerInfo.lite), not standing
 // anywhere in it.
 
-import { Net } from './net';
+import { loginUrl, Net } from './net';
+import { ISOMETRIC_PATH } from '../shared/office-views';
 import { AVATAR_COLORS, loadProfile, loadSettings, saveProfile, store } from './state';
 import { randomLook } from '../shared/avatar';
 import { cloneLabel } from '../shared/floors';
@@ -139,6 +140,7 @@ function renderWorkers() {
 
 function workerCard(w: WorkerInfo): HTMLElement {
   const desk = DESK_BY_ID.get(w.deskId);
+  const deskSign = location.pathname === ISOMETRIC_PATH ? store.floorPlan.labels[w.deskId]?.text : undefined;
   const waiting = waitingOnSomeone(w);
   const asleep = isAsleep(w.status);
   const badge = w.kind === 'agent' ? modelBadge(w.provider, w.model, w.effort, w.usage?.model) : undefined;
@@ -170,7 +172,7 @@ function workerCard(w: WorkerInfo): HTMLElement {
       h(
         'span.lite-info',
         {},
-        h('span.lite-name', {}, w.name),
+        h('span.lite-name', {}, deskSign ?? w.name),
         task ? h('span.lite-task', {}, task) : null,
         now ? h('span.lite-now', {}, now) : null,
         h('span.lite-sub', {}, sub.join(' · ')),
@@ -199,6 +201,7 @@ store.on('workers', () => {
   renderWorkers();
 });
 store.on('project', renderWorkers);
+if (location.pathname === ISOMETRIC_PATH) store.on('floorPlan', renderWorkers);
 // "3m ago" moves on by itself.
 setInterval(renderWorkers, 30_000);
 
@@ -384,7 +387,7 @@ function askName(done: (name: string) => void) {
 void (async () => {
   try {
     const res = await fetch('/api/whoami', { cache: 'no-store' });
-    if (res.status === 401) return void (location.href = '/login?next=/lite');
+    if (res.status === 401) return void (location.href = loginUrl());
     const { me } = (await res.json()) as { me?: typeof store.me };
     if (me) store.me = me;
   } catch {
@@ -404,6 +407,11 @@ void (async () => {
 renderFloors();
 renderWorkers();
 renderNav();
+
+if (location.pathname === ISOMETRIC_PATH) {
+  void import('./features/isometric').then(({ mountIsometric }) => mountIsometric(net, { openWorker, hire }))
+    .catch(() => toast('Could not load the isometric view. The worker list is still available.', 'warn'));
+}
 
 // Debug handle for quick checks from the console / headless screenshots.
 (window as any).__lite = { store, net };

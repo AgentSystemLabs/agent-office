@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import { officeLoginUrl } from '../../shared/office-views.js';
 import type { Session } from '../auth.js';
 import { RELAY_LOGIN, relayRequest, signInPage, stoppedPage, tunneledService } from '../relay.js';
 import type { Ctx } from '../office/context.js';
@@ -67,8 +68,7 @@ export function requestHandler(ctx: Ctx, routes: readonly Route[]) {
       const session = auth.fromRequest(req);
       if (!session) {
         if (p.startsWith('/api/')) return send(res, 401, { error: 'Not logged in' });
-        // Back to the 2D view after signing in, if that's where they were going.
-        res.writeHead(302, { location: p === '/lite' ? '/login?next=/lite' : '/login' }).end();
+        res.writeHead(302, { location: officeLoginUrl(p) }).end();
         return;
       }
       for (const route of signedIn) if (route.auth === 'session' && matches(route, req.method, p)) return await route.handle(ctx, { ...r, session });

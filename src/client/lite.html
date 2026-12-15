@@ -15,7 +15,11 @@
         <span class="lite-floor-label">Floor</span>
         <select id="floor" aria-label="Floor"></select>
       </label>
-      <a id="to-3d" class="btn" href="/?3d=1" title="The 3D office, where you walk around">🏢 3D</a>
+      <nav class="office-views" aria-label="Office views">
+        <a class="btn" href="/lite" title="The lightweight list of workers">2D list</a>
+        <a class="btn" href="/isometric" title="The whole floor from above">Floor 3D</a>
+        <a id="to-3d" class="btn" href="/?3d=1" title="The 3D office, where you walk around">Walk 3D</a>
+      </nav>
     </header>
     <main class="lite-main">
       <p id="floor-meta" class="lite-meta"></p>

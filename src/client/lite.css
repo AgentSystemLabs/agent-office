@@ -6,6 +6,9 @@ body.lite { min-height: 100dvh; background: var(--paper); -webkit-tap-highlight-
 
 .lite-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--paper-2); border-bottom: 3px solid var(--ink); }
 .lite-bar .btn { height: 44px; flex: none; text-decoration: none; }
+.office-views { display: flex; flex: none; align-items: center; gap: 5px; }
+.office-views [href="/lite"] { display: none; }
+@media (max-width: 420px) { .office-views .btn { padding-inline: 7px; font-size: 12px; } }
 .lite-floor { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
 .lite-floor-label { font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .lite-floor select {

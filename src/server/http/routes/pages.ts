@@ -1,5 +1,6 @@
 // The office's pages and the rest of the client bundle.
 import path from 'node:path';
+import { ISOMETRIC_PATH } from '../../../shared/office-views.js';
 import { publicFile, serveFile } from '../static.js';
 import { send } from '../util.js';
 import type { Route, RouteRequest } from '../router.js';
@@ -24,8 +25,8 @@ export const pageRoutes = {
   join: { path: ['/join', '/join.html'], auth: 'public', handle: page('join.html') },
   favicon: { path: '/favicon.svg', auth: 'public', handle: page('favicon.svg') },
   office: { path: ['/', '/index.html'], auth: 'session', handle: page('index.html') },
-  // The 2D view: the workers, their terminals and the boards, without the 3D office (lite.ts).
-  lite: { path: ['/lite', '/lite.html'], auth: 'session', handle: page('lite.html') },
+  // The 2D list and the optional isometric floor share their terminals and boards (lite.ts).
+  lite: { path: ['/lite', '/lite.html', ISOMETRIC_PATH], auth: 'session', handle: page('lite.html') },
   /** Anything else in the bundle; last, since it answers every path. */
   bundle: {
     prefix: '/',

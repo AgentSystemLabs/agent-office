@@ -183,6 +183,7 @@ test('answers the open routes before anyone signs in', async () => {
   assert.equal(home.status, 302);
   assert.equal(home.headers.get('location'), '/login');
   assert.equal((await get('/lite')).headers.get('location'), '/login?next=/lite');
+  assert.equal((await get('/isometric')).headers.get('location'), '/login?next=/isometric');
   const whoami = await get('/api/whoami');
   assert.equal(whoami.status, 401);
   assert.deepEqual(await whoami.json(), { error: 'Not logged in' });
@@ -218,6 +219,7 @@ test('answers the signed-in routes', async () => {
   assert.deepEqual(await (await get('/api/whoami', me)).json(), { ok: true, me: { admin: true } });
   assert.match(await (await get('/', me)).text(), /<title>index<\/title>/);
   assert.match(await (await get('/lite', me)).text(), /<title>lite<\/title>/);
+  assert.match(await (await get('/isometric', me)).text(), /<title>lite<\/title>/);
   const floor = office.floors()[0].id;
   assert.deepEqual(await (await get(`/api/search?q=zzzz&floor=${floor}`, me)).json(), { q: 'zzzz', chat: [], terminals: [], more: false });
   assert.deepEqual(await (await get('/api/search?q=z', me)).json(), { q: 'z', chat: [], terminals: [], more: false });
