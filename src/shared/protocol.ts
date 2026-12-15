@@ -14,6 +14,7 @@ import type { QueueClientMsg, QueueServerMsg } from './protocol/queue.js';
 import type { RooftopClientMsg, RooftopServerMsg } from './protocol/rooftop.js';
 import type { SettingsClientMsg, SettingsServerMsg } from './protocol/settings.js';
 import type { BallClientMsg, CabinetClientMsg, CarClientMsg, DecorClientMsg, DogClientMsg, JukeboxClientMsg, ToysServerMsg, WhiteboardClientMsg } from './protocol/toys.js';
+import type { TaskCardsClientMsg, TaskCardsServerMsg } from './protocol/task-cards.js';
 import type { UsageClientMsg, UsageServerMsg } from './protocol/usage.js';
 import type { WorkerClientMsg, WorkerServerMsg } from './protocol/workers.js';
 
@@ -36,6 +37,7 @@ export type ClientMsg =
   | RooftopClientMsg
   | WorkerClientMsg
   | GitHubClientMsg
+  | TaskCardsClientMsg
   | QueueClientMsg
   | MeetingClientMsg
   | FloorClientMsg
@@ -59,6 +61,7 @@ export type ServerMsg =
   | RooftopServerMsg
   | WorkerServerMsg
   | GitHubServerMsg
+  | TaskCardsServerMsg
   | QueueServerMsg
   | MeetingServerMsg
   | FloorServerMsg

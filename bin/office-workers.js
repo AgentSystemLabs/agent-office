@@ -7,6 +7,7 @@
 // same as an MCP server on stdio, which the office hands the agents that take one. Plain Node, no
 // build step, no dependencies.
 
+import { taskCardsTool, taskCardRequest } from './office-task-cards.js';
 import { realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -266,7 +267,7 @@ const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const WORKER_NOTE = 'A worker is named by its name (e.g. "Mochi") or its id, as list_workers shows them.';
 
-export const TOOLS = [
+export const TOOLS = [taskCardsTool,
   {
     name: 'list_workers',
     title: 'List workers',
@@ -371,6 +372,7 @@ const INSTRUCTIONS =
 /** Runs a tool; resolves to its text, and whether nothing it was asked came off, or throws with why it failed. */
 async function runTool(name, args, io) {
   const a = args && typeof args === 'object' ? args : {};
+  if (name === taskCardsTool.name) return { text: await taskCardRequest(a, io.env, io.fetch) };
   if (name === 'list_workers') return { text: JSON.stringify(await call('list', undefined, io), null, 1) };
   if (name === 'hire_worker') {
     const answer = await call('hire', a, io);
