@@ -75,7 +75,7 @@ export function mountTaskCards(net: Net, main: HTMLElement, actions: Actions) {
     const name = h('input', { type: 'text', required: true, maxlength: limits.title });
     const brief = h('textarea', { required: true, maxlength: limits.brief, rows: 4 });
     const skills = h('input', { type: 'text', maxlength: limits.skills, placeholder: 'Approved skill names or paths' });
-    const owner = h('select', { required: true, 'data-task-owner': '' });
+    const owner = h('select', { required: true, 'aria-label': 'Owner', 'data-task-owner': '' });
     choices(owner);
     const fields = h('fieldset', { disabled: pending || !net.up },
             parentId ? h('p.task-meta', {}, 'Subtask of ' + cards.find((item) => item.id === parentId)?.title) : null,
@@ -95,8 +95,8 @@ export function mountTaskCards(net: Net, main: HTMLElement, actions: Actions) {
   function activityForm(task: TaskCard) {
     const available: TaskCardAction[] = task.status === 'active' ? ['note', 'handoff', 'block', 'finish']
       : task.status === 'blocked' ? ['note', 'handoff', 'resume'] : ['resume'];
-    const kind = h('select', {}, ...available.map((action) => h('option', { value: action }, actionText[action])));
-    const owner = h('select', { 'data-task-owner': '', 'data-exclude': task.owner.id });
+    const kind = h('select', { 'aria-label': 'Activity' }, ...available.map((action) => h('option', { value: action }, actionText[action])));
+    const owner = h('select', { 'aria-label': 'Next owner', 'data-task-owner': '', 'data-exclude': task.owner.id });
     choices(owner, task.owner.id);
     const destination = h('label', { hidden: true }, 'Next owner', owner);
     kind.addEventListener('change', () => {
