@@ -32,6 +32,8 @@ export interface AskOptions {
   providerOption?: boolean;
   /** Other floors' projects a new worker in its own worktree can work in too (see WorkerInfo.repos). */
   repoOptions?: { id: string; name: string }[];
+  /** An empty desk can also start a shared shell. */
+  onShell?(): void;
   /** `to` is a worker id, or null for a new worker. */
   onSubmit(prompt: string, to: string | null, worktree: boolean, provider?: AgentProvider, model?: string, effort?: AgentEffort, repos?: string[]): void;
 }
@@ -69,6 +71,7 @@ export function openAsk(opts: AskOptions) {
   }
 
   const cancel = h('button.btn', { type: 'button' }, 'Cancel');
+  const shell = opts.onShell ? h('button.btn', { type: 'button' }, 'Open shell') : null;
   const form = h(
     'form.modal.ask',
     { role: 'dialog', 'aria-label': opts.title },
@@ -85,13 +88,17 @@ export function openAsk(opts: AskOptions) {
       wtRow,
       repos.element,
     ),
-    h('footer', {}, h('span.grow', {}, 'Enter to send · Shift+Enter for a new line'), cancel, submit),
+    h('footer', {}, h('span.grow', {}, 'Enter to send · Shift+Enter for a new line'), shell, cancel, submit),
   ) as HTMLFormElement;
   form.noValidate = true;
   pick(to);
 
   const modal = openModal(form);
   cancel.addEventListener('click', () => modal.close());
+  shell?.addEventListener('click', () => {
+    modal.close();
+    opts.onShell?.();
+  });
   const send = () => {
     const text = ta.value.trim();
     if (!text) {

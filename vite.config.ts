@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from 'vite';
+import { ISOMETRIC_PATH } from './src/shared/office-views';
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
@@ -37,7 +38,18 @@ function excalidrawFonts(): Plugin {
 export default defineConfig({
   root: resolve(import.meta.dirname, 'src/client'),
   publicDir: resolve(import.meta.dirname, 'src/client/public'),
-  plugins: [excalidrawFonts()],
+  plugins: [
+    excalidrawFonts(),
+    {
+      name: 'isometric-page',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url?.split('?')[0] === ISOMETRIC_PATH) req.url = '/lite.html' + req.url.slice(ISOMETRIC_PATH.length);
+          next();
+        });
+      },
+    },
+  ],
   define: {
     __EXCALIDRAW_ASSETS__: JSON.stringify(EXCALIDRAW_ASSETS),
   },

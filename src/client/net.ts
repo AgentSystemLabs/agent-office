@@ -1,11 +1,12 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { officeLoginUrl } from '../shared/office-views';
 import { lastFloor, store, type Profile, type Spot } from './state';
 
 type Handler = (msg: ServerMsg) => void;
 
-/** The sign-in page, coming back to the 2D view afterwards if that's where you are (see login.ts). */
+/** The sign-in page, with the current office view as the return destination. */
 export function loginUrl(): string {
-  return location.pathname === '/lite' ? '/login?next=/lite' : '/login';
+  return officeLoginUrl(location.pathname);
 }
 
 export class Net {

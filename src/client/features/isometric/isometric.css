@@ -1,0 +1,110 @@
+.office-views { display: flex; flex: none; align-items: center; gap: 7px; }
+.office-views [href="/lite"] { display: none; }
+body.isometric .office-views [href="/lite"] { display: inline-flex; }
+
+body.isometric {
+  --iso-surface: #fff;
+  --iso-line: #d8e3e9;
+  --iso-text: #193444;
+  --iso-muted: #5e737e;
+  --iso-teal: #0b7471;
+  color: var(--iso-text);
+  background: #eef3f6;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+.isometric .lite-bar, .isometric .lite-nav {
+  padding-inline: max(20px, calc((100vw - 1460px) / 2));
+  background: var(--iso-surface);
+  border-color: var(--iso-line);
+  border-width: 1px;
+}
+.isometric .lite-bar { min-height: 66px; }
+.isometric .lite-floor-label { color: var(--iso-muted); font-size: 10px; letter-spacing: .13em; }
+.isometric .lite-floor select { color: var(--iso-text); font: 650 17px/1.3 "Segoe UI", system-ui, sans-serif; }
+.isometric .lite-bar .btn, .isometric .lite-nav .btn {
+  height: auto;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--iso-line);
+  border-radius: 8px;
+  box-shadow: none;
+  background: white;
+  color: var(--iso-text);
+  font: 650 13px/1.25 "Segoe UI", system-ui, sans-serif;
+}
+.isometric .lite-bar .btn[aria-current], .isometric .lite-nav .btn.primary {
+  border-color: var(--iso-teal);
+  background: var(--iso-teal);
+  color: white;
+}
+.isometric .lite-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.isometric .lite-main { max-width: 1500px; padding: 20px 20px 82px; }
+.isometric #floor-meta { display: none; }
+.iso-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 300px); align-items: start; gap: 16px; }
+.iso-panel, .iso-workers { min-width: 0; border: 1px solid var(--iso-line); border-radius: 15px; background: var(--iso-surface); }
+.iso-panel { overflow: hidden; }
+.iso-panel-header, .iso-panel-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 19px; }
+.iso-panel-header { border-bottom: 1px solid var(--iso-line); }
+.iso-panel-header h2 { margin: 0; color: var(--iso-text); font: 650 23px/1.2 "Segoe UI", system-ui, sans-serif; letter-spacing: -.03em; }
+.iso-summary { margin: 3px 0 0; font-size: 13px; color: var(--iso-muted); }
+.iso-zoom-controls { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--iso-line); border-radius: 9px; }
+.iso-zoom { min-width: 31px; min-height: 30px; padding: 0 5px; border: 0; border-radius: 5px; background: none; color: var(--iso-text); cursor: pointer; font-size: 17px; }
+.iso-zoom.fit { min-width: 35px; font-size: 12px; font-weight: 650; }
+.iso-zoom:hover:not(:disabled) { background: #e8f3f4; }
+.iso-zoom:disabled { opacity: .35; cursor: default; }
+.iso-stage {
+  height: clamp(365px, 57vh, 690px); position: relative; overflow: hidden; isolation: isolate; container-type: inline-size;
+  background: radial-gradient(ellipse at 54% 40%, #f8fbfc 0%, #e7eff3 78%);
+}
+.iso-stage.iso-pannable { cursor: grab; touch-action: none; }
+.iso-stage.iso-pannable:active { cursor: grabbing; }
+.iso-canvas, .iso-seats { position: absolute; inset: 0; width: 100%; height: 100%; }
+.iso-canvas, .iso-seats { pointer-events: none; }
+.iso-desk {
+  position: absolute; transform: translate(-50%, -50%); z-index: 1; pointer-events: auto;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  width: 23px; height: 23px; padding: 0;
+  border: 1px solid #b8cbce; border-radius: 50%; background: #fbffff; color: #21404b;
+  box-shadow: 0 2px 4px #19344424; cursor: pointer; font: 650 11px/1.2 "Segoe UI", system-ui, sans-serif;
+}
+.iso-desk:hover, .iso-desk:focus-visible { z-index: 3; border-color: var(--iso-teal); outline: 2px solid var(--iso-teal); outline-offset: 1px; }
+.iso-desk[data-state="available"] { color: #49646c; }
+.iso-desk .iso-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border: 1px solid #fff; }
+.iso-desk[data-state="available"] .iso-dot { display: none; }
+@container (max-width: 650px) { .iso-desk { width: 19px; height: 19px; font-size: 10px; } }
+@container (max-width: 390px) { .iso-desk { width: 14px; height: 14px; font-size: 8px; } }
+.iso-dot { display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; border-radius: 100%; background: #c6d4d9; }
+.iso-dot[data-state="working"], .iso-desk[data-state="working"] .iso-dot,
+.iso-desk[data-state="starting"] .iso-dot { background: #278777; }
+.iso-dot[data-state="needs_input"], .iso-desk[data-state="needs_input"] .iso-dot { background: #c46e23; }
+.iso-dot[data-state="idle"], .iso-desk[data-state="idle"] .iso-dot,
+.iso-desk[data-state="done"] .iso-dot { background: #4b7f9d; }
+.iso-panel-footer { border-top: 1px solid var(--iso-line); color: var(--iso-muted); font-size: 12px; }
+.iso-legend { display: flex; flex-wrap: wrap; gap: 5px 13px; }
+.iso-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.iso-notice { position: absolute; inset: 0; place-content: center; padding: 22px; text-align: center; color: var(--iso-text); }
+.iso-notice:not([hidden]) { display: grid; justify-items: center; }
+.isometric [hidden] { display: none !important; }
+.iso-workers { padding: 15px; }
+.isometric .lite-h { margin: 0 0 12px; font: 650 17px/1.25 "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em; text-transform: none; }
+.isometric .lite-waiting { color: #ad5818; }
+.isometric .lite-worker { border: 1px solid var(--iso-line); border-radius: 9px; box-shadow: none; }
+.isometric .lite-worker.waiting { box-shadow: inset 3px 0 #c46e23; }
+.isometric .lite-card { padding: 10px; }
+.isometric .lite-card .dot { width: 8px; height: 8px; border: 0; }
+.isometric .lite-name { font-size: 14px; font-weight: 680; }
+.isometric .lite-state .pill { padding-inline: 6px; font-size: 10px; }
+.isometric .lite-say { width: 31px; min-width: 31px; height: 31px; margin-right: 5px; font-size: 12px; border: 1px solid var(--iso-line); box-shadow: none; }
+@media (max-width: 840px) {
+  .iso-workspace { grid-template-columns: 1fr; }
+  .isometric .lite-main { padding: 12px 12px 78px; }
+  .isometric .lite-bar, .isometric .lite-nav { padding-inline: 10px; }
+  .iso-panel-header, .iso-panel-footer { padding: 12px; }
+  .iso-stage { height: clamp(300px, 52vh, 495px); }
+}
+@media (max-width: 480px) {
+  .isometric .lite-floor select { font-size: 14px; }
+  .isometric .lite-bar .btn, .isometric .lite-nav .btn { padding-inline: 6px; font-size: 11px; }
+  .office-views { gap: 3px; }
+  .iso-hint { display: none; }
+}
