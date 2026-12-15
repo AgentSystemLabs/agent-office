@@ -17,8 +17,8 @@ interface Actions {
   meeting(preset?: { title: string; prompt: string }): void;
 }
 
-export function mountTaskCards(net: Net, mountBefore: HTMLElement, actions: Actions) {
-  const section = h('section.task-space', { 'aria-label': 'Project coordination', hidden: true });
+export function mountTaskCards(net: Net, main: HTMLElement, actions: Actions) {
+  const section = h('section.task-space', { id: 'coordination', 'aria-label': 'Project coordination', hidden: true });
   const title = h('h2', {}, 'Coordination');
   const cardsTab = button('Task cards', () => show('cards'));
   const attentionTab = button('Attention', () => show('attention'));
@@ -26,7 +26,9 @@ export function mountTaskCards(net: Net, mountBefore: HTMLElement, actions: Acti
   const body = h('div.task-body');
   const nav = h('div.task-tabs', {}, cardsTab, attentionTab, meeting);
   section.append(h('header.task-header', {}, title, nav), body);
-  mountBefore.before(section);
+  const jump = h('a.btn.task-jump', { href: '#coordination', hidden: true }, 'Coordination');
+  document.querySelector('.lite-bar')?.append(jump);
+  main.after(section);
 
   let pane: 'cards' | 'attention' = 'cards';
   let cards: TaskCardSummary[] = [];
@@ -201,6 +203,7 @@ export function mountTaskCards(net: Net, mountBefore: HTMLElement, actions: Acti
       pending = false;
       refreshWorkers();
       section.hidden = !store.project;
+      jump.hidden = section.hidden;
       if (store.project) net.send({ t: 'taskCards.list' });
       render();
     }

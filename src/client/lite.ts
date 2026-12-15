@@ -323,7 +323,7 @@ $('btn-pulls').addEventListener('click', () => openBoard('pulls', net, boardActi
 $('btn-queue').addEventListener('click', () => openQueue(net, { openTerminal: openWorker }));
 $('btn-new').addEventListener('click', () => sendToWorker('✨ New task'));
 
-mountTaskCards(net, $('workers').previousElementSibling as HTMLElement, { openWorker, meeting: showMeeting });
+mountTaskCards(net, document.querySelector('main')!, { openWorker, meeting: showMeeting });
 
 function renderNav() {
   const count = (id: string, n: number) => ($(id).querySelector('.n')!.textContent = n ? String(n) : '');

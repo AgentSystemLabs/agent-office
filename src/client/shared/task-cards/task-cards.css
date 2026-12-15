@@ -1,5 +1,7 @@
 body.lite .task-space {
-  margin: 12px 0 18px;
+  width: min(calc(100% - 24px), 736px);
+  margin: 12px auto calc(90px + env(safe-area-inset-bottom));
+  scroll-margin-top: 80px;
   border: 1px solid #b9c8ce;
   border-radius: 12px;
   background: #fff;
@@ -34,3 +36,7 @@ body.lite .task-space {
 .task-form label[hidden] { display: none; }
 .task-form input, .task-form textarea, .task-form select { width: 100%; min-width: 0; }
 .task-form fieldset > button { justify-self: start; }
+
+body.lite main:has(+ .task-space:not([hidden])) { padding-bottom: 0; }
+body.lite.isometric .task-space { width: min(calc(100% - 24px), 1150px); }
+.lite-bar .task-jump[hidden] { display: none; }
