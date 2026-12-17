@@ -39,7 +39,7 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
               people: 0,
               wing: 0,
             };
-        if (f) ctx.plugins?.decorateFloor(f, info);
+        if (f) ctx.integrations.decorateFloor(f, info);
         return info;
       }),
       ...ctx.building.pending().map((d) => ({
@@ -59,7 +59,7 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
         wing: 0,
       })),
     ];
-    return ctx.plugins ? ctx.plugins.sortFloors(list) : list;
+    return ctx.integrations.sortFloors(list);
   };
   // The elevator's counts change with every worker update; tell everyone at most a few times a second.
   let floorsSent = '';
@@ -119,10 +119,10 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
     ledger: ctx.ledger,
     capacity: ctx.machine,
     prompts: ctx.prompts,
-    issuesAdapter: () => ctx.plugins?.getIssuesAdapter(),
-    pullsAdapter: () => ctx.plugins?.getPullsAdapter(),
-    queueAdapter: () => ctx.plugins?.getQueueAdapter(),
-    boardAdapters: () => ctx.plugins?.listBoardAdapters() ?? [],
+    issuesAdapter: () => ctx.integrations.issues,
+    pullsAdapter: () => ctx.integrations.pulls,
+    queueAdapter: () => ctx.integrations.queue,
+    boardAdapters: () => ctx.integrations.boardAdapters,
     emit: ctx.toFloor,
     toast: ctx.toastFloor,
     termData: (workerId, data, viewers) => {
@@ -188,31 +188,28 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
 
   ctx.openFloor = openFloor;
 
-  // External floor providers via plugins provide the floor list
-  const floorProvider = ctx.plugins?.getFloorProvider();
-  if (floorProvider) {
-    const syncFloorProvider = async () => {
-      try {
-        const defs = await floorProvider.listFloors();
-        if (defs && defs.length > 0) {
-          const prevDefs = ctx.building.list();
-          ctx.building.mergeList(defs);
-          const currentDefs = ctx.building.list();
-          if (JSON.stringify(prevDefs) !== JSON.stringify(currentDefs)) {
-            for (const def of currentDefs) openFloor(def);
-            ctx.floorsChanged();
-          }
+  // OpenFox's projects are floors of their own (merged into the building's, never swapped for them).
+  const syncOpenFoxFloors = async () => {
+    try {
+      const defs = await ctx.integrations.listFloors();
+      if (defs && defs.length > 0) {
+        const prevDefs = ctx.building.list();
+        ctx.building.mergeList(defs);
+        const currentDefs = ctx.building.list();
+        if (JSON.stringify(prevDefs) !== JSON.stringify(currentDefs)) {
+          for (const def of currentDefs) openFloor(def);
+          ctx.floorsChanged();
         }
-      } catch {
-        /* ignore */
       }
-    };
-    await syncFloorProvider();
-    setInterval(() => {
-      void syncFloorProvider();
-      for (const floor of floors.values()) void floor.queue.syncFromAdapter();
-    }, 3000).unref();
-  }
+    } catch {
+      /* ignore */
+    }
+  };
+  await syncOpenFoxFloors();
+  setInterval(() => {
+    void syncOpenFoxFloors();
+    for (const floor of floors.values()) void floor.queue.syncFromAdapter();
+  }, 3000).unref();
 
   // Started in a project: it's a floor too (the one it has always been).
   if (cfg.project) ctx.building.ensureLocal(cfg.project, 'the office');

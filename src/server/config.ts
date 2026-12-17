@@ -157,8 +157,6 @@ Options:
                           whole day and night go by every hour
       --weather <kind>    Pin the weather: clear, cloudy, rain, storm, snow or
                           fog (env AGENT_OFFICE_WEATHER)
-      --plugin <path>     Load an external plugin bundle (.js/.mjs)
-                          (env AGENT_OFFICE_PLUGIN)
       --real-time-sky     Start the sky on the office's real clock, so it's night when
                           it's night there, instead of a day and night every hour
                           (⚙️ Settings can switch it)
@@ -327,9 +325,6 @@ export function loadConfig(argv: string[]): Config {
         break;
       case '--real-time-sky':
         realTimeSky = true;
-        break;
-      case '--plugin':
-        process.env.AGENT_OFFICE_PLUGIN = path.resolve(takeValue(argv, i++, a));
         break;
       default:
         if (a.startsWith('-')) {

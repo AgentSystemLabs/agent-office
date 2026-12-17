@@ -29,7 +29,7 @@ export const serviceRoutes = {
       }
       const floor = ctx.floors.get(body.floor ?? '') ?? ctx.floors.get(ctx.building.list()[0]?.id ?? '');
       if (!floor) return send(res, 404, { error: 'No such floor' });
-      const ok = await ctx.plugins?.startService(floor, body.name);
+      const ok = await ctx.integrations.startService(floor, body.name);
       return send(res, ok ? 200 : 500, { ok });
     },
   },
@@ -46,7 +46,7 @@ export const serviceRoutes = {
       }
       const floor = ctx.floors.get(body.floor ?? '') ?? ctx.floors.get(ctx.building.list()[0]?.id ?? '');
       if (!floor) return send(res, 404, { error: 'No such floor' });
-      const ok = await ctx.plugins?.stopService(floor, body.name);
+      const ok = await ctx.integrations.stopService(floor, body.name);
       return send(res, ok ? 200 : 500, { ok });
     },
   },
@@ -59,7 +59,7 @@ export const serviceRoutes = {
       const name = url.searchParams.get('name') ?? undefined;
       const floor = ctx.floors.get(floorId) ?? ctx.floors.get(ctx.building.list()[0]?.id ?? '');
       if (!floor) return send(res, 404, { error: 'No such floor' });
-      const logs = await ctx.plugins?.getServiceLogs(floor, name);
+      const logs = await ctx.integrations.getServiceLogs(floor, name);
       return send(res, 200, { logs: logs ?? [] });
     },
   },

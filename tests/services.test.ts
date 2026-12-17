@@ -7,8 +7,8 @@ import type { Ctx } from '../src/server/office/context.js';
 import type { ServiceInfo, ServicesState } from '../src/shared/protocol.js';
 
 /**
- * The Services board shows what a plugin's services provider lists, next to what the office's own
- * port scan finds: any plugin declaring the 'services' capability feeds the board.
+ * The Services board shows what OpenFox lists (its dev servers), next to what the office's own
+ * port scan finds.
  */
 
 /** A floor good enough for the services board: its workers own the servers the scan credits to them. */
@@ -23,8 +23,8 @@ interface Sent {
   msg: { t: string; state: ServicesState };
 }
 
-/** A Ctx with the services pieces createLateServices needs, plus a plugin answer and an outbox. */
-function ctxWith(pluginServices: ServiceInfo[] | null, opts: { throwIt?: boolean } = {}): { ctx: Ctx; sent: Sent[] } {
+/** A Ctx with the services pieces createLateServices needs, plus OpenFox's answer and an outbox. */
+function ctxWith(openfoxServices: ServiceInfo[] | null, opts: { throwIt?: boolean } = {}): { ctx: Ctx; sent: Sent[] } {
   const sent: Sent[] = [];
   const ownWorkers = [{ workerId: 'w-own', pid: 4242, agent: false, cwd: '/p', root: '/p' }];
   const client = { accountId: 'acct-1', peer: { floor: 'floor-1' } };
@@ -36,10 +36,10 @@ function ctxWith(pluginServices: ServiceInfo[] | null, opts: { throwIt?: boolean
     },
     floorOf: () => FLoor,
     sendTo: (_c: unknown, msg: Sent['msg']) => sent.push({ msg }),
-    plugins: {
+    integrations: {
       listServices: async () => {
-        if (opts.throwIt) throw new Error('plugin exploded');
-        return pluginServices;
+        if (opts.throwIt) throw new Error('OpenFox exploded');
+        return openfoxServices;
       },
     },
   } as unknown as Ctx;
@@ -57,10 +57,10 @@ const openFoxService: ServiceInfo = {
   since: 0,
 };
 
-test("a plugin's services show up on the floor's Services board", async () => {
+test("OpenFox's services show up on the floor's Services board", async () => {
   const { ctx, sent } = ctxWith([openFoxService]);
   const { services } = createLateServices(ctx);
-  // The scan publishes, then the plugin's rows are merged in and pushed to the floor.
+  // The scan publishes, then OpenFox's rows are merged in and pushed to the floor.
   services.start();
   await new Promise((r) => setTimeout(r, 200));
   services.stop();
@@ -72,7 +72,7 @@ test("a plugin's services show up on the floor's Services board", async () => {
   assert.equal(board.state.items[0]!.title, 'OpenFox (Stopped)');
 });
 
-test("with no plugin, the board is the office's own scan and nothing more", async () => {
+test("with no OpenFox services, the board is the office's own scan and nothing more", async () => {
   const { ctx, sent } = ctxWith(null);
   const { services } = createLateServices(ctx);
   services.start();
@@ -82,7 +82,7 @@ test("with no plugin, the board is the office's own scan and nothing more", asyn
   for (const b of boards) assert.deepEqual(b.state.items, []);
 });
 
-test('a plugin that throws does not take the board down', async () => {
+test('OpenFox throwing does not take the board down', async () => {
   const { ctx, sent } = ctxWith([], { throwIt: true });
   const { services } = createLateServices(ctx);
   services.start();

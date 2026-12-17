@@ -15,7 +15,7 @@ import { Changes } from './changes.js';
 import { Decor } from './decor.js';
 import { FloorPlanStore } from './floorplan.js';
 import { Docs } from './docs.js';
-import type { BoardAdapter, IssuesAdapter, PullsAdapter, QueueAdapter } from './plugins/types.js';
+import type { BoardSource, IssuesSource, PullsSource, QueueSource } from './connectors.js';
 import { Dog } from './dog.js';
 import { Court } from './court.js';
 import { Jail } from './jail.js';
@@ -33,10 +33,10 @@ type ToastLevel = 'info' | 'warn' | 'error';
 
 /** What a floor needs from the building around it. */
 export interface FloorContext {
-  issuesAdapter?: IssuesAdapter | (() => IssuesAdapter | null | undefined);
-  pullsAdapter?: PullsAdapter | (() => PullsAdapter | null | undefined);
-  queueAdapter?: QueueAdapter | (() => QueueAdapter | null | undefined);
-  boardAdapters?: () => BoardAdapter[];
+  issuesAdapter?: IssuesSource | (() => IssuesSource | null | undefined);
+  pullsAdapter?: PullsSource | (() => PullsSource | null | undefined);
+  queueAdapter?: QueueSource | (() => QueueSource | null | undefined);
+  boardAdapters?: () => BoardSource[];
   agentCmd: string;
   agentArgs: string[];
   /** The DSH profile DeepSeek Harness workers boot (see server/dsh.ts). */
@@ -421,11 +421,11 @@ export class Floor {
 
   private customBoardStates = new Map<string, CustomBoardState>();
 
-  boardAdapters(): BoardAdapter[] {
+  boardAdapters(): BoardSource[] {
     return this.ctx.boardAdapters ? this.ctx.boardAdapters() : [];
   }
 
-  getBoardAdapter(boardId: string): BoardAdapter | null {
+  getBoardAdapter(boardId: string): BoardSource | null {
     return this.boardAdapters().find((a) => a.getBoardDef().id === boardId) ?? null;
   }
 

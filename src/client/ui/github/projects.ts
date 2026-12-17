@@ -118,7 +118,7 @@ export function openProjectsSettings(net: Net) {
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
     try {
-      const res = await fetch(`/api/plugins/git-projects/projects?floor=${encodeURIComponent(floorId)}`, {
+      const res = await fetch(`/api/git-projects/projects?floor=${encodeURIComponent(floorId)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projects }),
@@ -149,7 +149,7 @@ export function openProjectsSettings(net: Net) {
     msgEl,
   );
 
-  fetch(`/api/plugins/git-projects/projects?floor=${encodeURIComponent(floorId)}`)
+  fetch(`/api/git-projects/projects?floor=${encodeURIComponent(floorId)}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
       if (d?.projects && Array.isArray(d.projects)) {

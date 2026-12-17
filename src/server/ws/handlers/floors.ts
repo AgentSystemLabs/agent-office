@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { FloorClientMsg, RepoChoice } from '../../../shared/protocol.js';
+import type { FloorClientMsg } from '../../../shared/protocol.js';
 import type { Ctx } from '../../office/context.js';
 import { ROOF } from '../../../shared/rooftop.js';
 import { arrivalSpot, str } from '../../office/input.js';
@@ -23,26 +23,6 @@ export const floorHandlers = {
     else ctx.goToFloor(c, floor, arrivalSpot(msg.at));
   },
   'floor.repos'(ctx, c, msg) {
-    const floorProvider = ctx.plugins?.getFloorProvider();
-    if (floorProvider) {
-      void (async () => {
-        try {
-          const defs = await floorProvider.listFloors();
-          const onBuilding = new Set(ctx.building.list().map((d) => d.id));
-          const choices: RepoChoice[] = (defs || [])
-            .filter((d) => !onBuilding.has(d.id))
-            .map((d) => ({
-              name: d.dir || d.name,
-              description: d.name,
-              private: false,
-            }));
-          ctx.sendTo(c, { t: 'floor.repos', repos: choices });
-        } catch (err) {
-          ctx.sendTo(c, { t: 'floor.repos', repos: [], error: (err as Error).message });
-        }
-      })();
-      return;
-    }
     void ctx.building.repos(msg.refresh === true).then(
       (repos) => ctx.sendTo(c, { t: 'floor.repos', repos }),
       (err: Error) => ctx.sendTo(c, { t: 'floor.repos', repos: [], error: `Couldn't list your repositories with gh: ${err.message}` }),
@@ -51,28 +31,6 @@ export const floorHandlers = {
   'floor.add'(ctx, c, msg) {
     const who = c.peer.name;
     const repo = str(msg.repo, 400);
-    const floorProvider = ctx.plugins?.getFloorProvider();
-    if (floorProvider) {
-      void (async () => {
-        try {
-          const res = await ctx.plugins?.createFloor({ repo, dir: repo });
-          if (!res) return ctx.sendTo(c, { t: 'floor.added', repo, error: 'Could not create project via plugin' });
-          ctx.building.unremove(res.dir || res.name);
-          ctx.building.unremove(repo);
-          const defs = await floorProvider.listFloors();
-          ctx.building.mergeList(defs);
-          for (const d of defs) ctx.openFloor(d);
-          ctx.floorsChanged();
-          const floor = ctx.floors.get(res.name) || [...ctx.floors.values()].find((f) => f.def.name === res.name);
-          console.log(`  ${who} added ${res.name} as a floor`);
-          ctx.toastAll(`🛗 New floor: ${res.name}, added by ${who}`);
-          ctx.sendTo(c, { t: 'floor.added', repo, floor: floor?.id });
-        } catch (err) {
-          ctx.sendTo(c, { t: 'floor.added', repo, error: (err as Error).message });
-        }
-      })();
-      return;
-    }
     const isDir = repo.startsWith('/') || repo.startsWith('~') || existsSync(path.resolve(repo));
     if (isDir) {
       const dirPath = path.resolve(repo.startsWith('~') ? path.join(os.homedir(), repo.slice(1)) : repo);

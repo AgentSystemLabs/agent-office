@@ -1,13 +1,12 @@
 import './provider.css';
 import type { AgentChoice, AgentEffort, AgentProvider, ProjectInfo, Usage, WorkerInfo } from '../../shared/protocol';
 import { AGENT_EFFORTS, isAgentEffort } from '../../shared/protocol';
-import { AGENT_PROVIDERS, CLAUDE_MODEL_NAMES, PROVIDER_META, claudeModelName, isClaudeModel, takesEffort, type ModelOption, getAllProviders } from '../../shared/providers';
+import { AGENT_PROVIDERS, CLAUDE_MODEL_NAMES, PROVIDER_META, claudeModelName, isClaudeModel, takesEffort, type ModelOption } from '../../shared/providers';
 import { store } from '../state';
 import { h } from './dom';
 
 export function getProviderLabel(provider: string): string {
   if (PROVIDER_META[provider]?.label) return PROVIDER_META[provider].label;
-  if (provider === 'openfox') return 'OpenFox';
   return provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
@@ -51,11 +50,7 @@ export function engineLabel(w: Pick<WorkerInfo, 'provider' | 'model' | 'effort' 
   return badge ? `${providerLabel(w.provider, project)} · ${badge}` : providerLabel(w.provider, project);
 }
 
-/**
- * Whether a provider is one this office can run: the table (PROVIDER_META), which a plugin adds to
- * when it registers one. The labels on offer to the picker are read from it too (getProviderLabel),
- * so a provider a plugin registers shows up wherever the built-ins do.
- */
+/** Whether a provider is one this office can run: one the table (PROVIDER_META) holds. */
 export function isProviderKnown(provider: string): provider is AgentProvider {
   return !!PROVIDER_META[provider as AgentProvider];
 }
@@ -65,7 +60,7 @@ export function supportedProviders(project: ProjectInfo | null): AgentProvider[]
   const values = project?.agentProviders?.filter(isProviderKnown) ?? [];
   if (values.length) return [...new Set(values)];
   if (project?.defaultProvider && isProviderKnown(project.defaultProvider)) return [project.defaultProvider];
-  const allKnown = getAllProviders().filter(isProviderKnown);
+  const allKnown = AGENT_PROVIDERS.filter(isProviderKnown);
   return allKnown.length ? allKnown : ['claude'];
 }
 
@@ -76,9 +71,7 @@ export function resolvedProvider(provider: AgentProvider | undefined, project: P
   if (provider && isProviderKnown(provider)) return provider;
   const configured = project?.defaultProvider;
   if (configured && isProviderKnown(configured)) return configured;
-  const supported = supportedProviders(project);
-  if (isProviderKnown('openfox') && supported.includes('openfox' as AgentProvider)) return 'openfox' as AgentProvider;
-  return supported[0];
+  return supportedProviders(project)[0];
 }
 
 export function providerLabel(provider: AgentProvider | undefined, project: ProjectInfo | null): string {
@@ -107,7 +100,7 @@ export function providerWaitingLabel(provider: AgentProvider | undefined, projec
 }
 
 export function providerUsageNote(provider: AgentProvider): string {
-  return PROVIDER_META[provider]?.usage?.note ?? (provider === 'openfox' ? 'OpenFox usage is tracked by the OpenFox server.' : '');
+  return PROVIDER_META[provider]?.usage?.note ?? '';
 }
 
 /**

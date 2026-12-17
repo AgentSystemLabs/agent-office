@@ -4,7 +4,7 @@
 //
 // Browser-safe: no node imports, the hire dialog reads this too.
 
-export const AGENT_PROVIDERS = ['claude', 'opencode', 'codex', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
+export const AGENT_PROVIDERS = ['claude', 'openfox', 'opencode', 'codex', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | (string & {});
 
@@ -13,12 +13,11 @@ export function isAgentProvider(value: unknown): value is AgentProvider {
 }
 
 /**
- * Whether `value` names a provider the office can run: one of the built-in ones, or one a plugin has
- * registered (see registerAgentProvider). The wire and saved state can hold anything, so anything
- * that isn't one of these is a provider the office no longer knows.
+ * Whether `value` names a provider the office can run: one of the ones it knows. The wire and saved
+ * state can hold anything, so anything that isn't one of these is a provider the office no longer knows.
  */
 export function isKnownProvider(value: unknown): value is AgentProvider {
-  return typeof value === 'string' && (isAgentProvider(value) || pluginProviders.includes(value));
+  return isAgentProvider(value);
 }
 
 /** A Claude model alias the hire dialog and queue can request explicitly (see server/agents.ts). */
@@ -212,6 +211,18 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
     takesEffort: true,
     usage: { tracked: true, note: 'Office usage and budget track Claude Code.' },
   },
+  openfox: {
+    label: 'OpenFox',
+    name: 'OpenFox',
+    bin: 'openfox',
+    bins: ['openfox', 'agent'],
+    matchesCommand: (cmd: string) => /openfox/i.test(cmd) || /(?:^|[/\\])agent(\.js)?$/i.test(cmd),
+    unpicked: 'OpenFox agents use the model configured in OpenFox settings.',
+    usage: {
+      reports: true,
+      note: 'OpenFox usage is tracked by the OpenFox server.',
+    },
+  },
   opencode: {
     label: 'OpenCode',
     name: 'OpenCode',
@@ -372,25 +383,3 @@ export function providerNames(has: (meta: ProviderMeta) => boolean): string {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('');
 }
 
-const pluginProviders: string[] = [];
-
-export function registerAgentProvider(id: string, meta: ProviderMeta): void {
-  if (PROVIDER_META[id]) return;
-  PROVIDER_META[id] = meta;
-  pluginProviders.push(id);
-}
-
-export function unregisterAgentProvider(id: string): void {
-  if (!pluginProviders.includes(id)) return;
-  delete PROVIDER_META[id];
-  const idx = pluginProviders.indexOf(id);
-  if (idx >= 0) pluginProviders.splice(idx, 1);
-}
-
-export function getPluginProviders(): string[] {
-  return [...pluginProviders];
-}
-
-export function getAllProviders(): string[] {
-  return [...AGENT_PROVIDERS, ...pluginProviders];
-}

@@ -8,6 +8,7 @@ import { boardRoutes } from './boards.js';
 import { fileRoutes } from './files.js';
 import { githubRoutes } from './github.js';
 import { pageRoutes } from './pages.js';
+import { projectRoutes } from './projects.js';
 import { searchRoutes } from './search.js';
 import { serviceRoutes } from './services.js';
 
@@ -44,9 +45,8 @@ export const routes: readonly Route[] = [
   boardRoutes.boardConfigSave,
   boardRoutes.boardRefresh,
   boardRoutes.boardAssign,
-  pageRoutes.pluginFiles,
-  pageRoutes.pluginProjects,
-  pageRoutes.pluginProjectsSave,
+  projectRoutes.projects,
+  projectRoutes.projectsSave,
   pageRoutes.office,
   pageRoutes.lite,
   pageRoutes.bundle,

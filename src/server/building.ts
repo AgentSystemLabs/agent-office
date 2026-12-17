@@ -7,7 +7,7 @@ import type { CloneProgress, ProjectsDirState, RepoChoice } from '../shared/prot
 import { CloneRun, dropLog, whyCloneFailed, type CloneEnd, type CloneRunOptions } from './clone.js';
 import { gh } from './github.js';
 import { loadFloors, saveFloors } from './building-store.js';
-import { mergeFloors } from './plugin-floors.js';
+import { mergeFloors } from './openfox/floor-merge.js';
 
 /** A floor as floors.json keeps it. */
 export interface FloorDef {
@@ -19,7 +19,7 @@ export interface FloorDef {
   palette: number;
   addedBy: string;
   addedAt: number;
-  /** Optional external identifier or metadata from a plugin. */
+  /** Optional external identifier from OpenFox (the project it stands for). */
   externalId?: string;
   url?: string;
 }
@@ -164,8 +164,8 @@ export class Building {
   }
 
   /**
-   * Merges the floors a plugin provides into the building (see plugin-floors.ts): its own arrive, the
-   * ones it has dropped go, and everything the office and its people added stays where it is.
+   * Merges the floors OpenFox provides into the building (see openfox/floor-merge.ts): its own arrive,
+   * the ones it has dropped go, and everything the office and its people added stays where it is.
    */
   mergeList(defs: FloorDef[]) {
     const next = mergeFloors(this.defs, defs);

@@ -7,7 +7,7 @@ import { validateWorkerEffort, validateWorkerModel } from './agents.js';
 import { savedEffort, savedModel, takesEffort, takesModel } from '../shared/providers.js';
 import { PROMPTS } from '../shared/prompts.js';
 import type { Floor } from './floor.js';
-import type { QueueAdapter } from './plugins/types.js';
+import type { QueueSource } from './connectors.js';
 
 /** What the queue needs from the worker manager. Narrow on purpose, so a smoke test can fake it. */
 export interface QueueWorkers {
@@ -72,7 +72,7 @@ export class TaskQueue {
     /** Seat workers in their own git worktree (only when the project is a git repo). */
     private useWorktree: boolean,
     private events: QueueEvents,
-    private external?: { adapter: QueueAdapter; floor: Floor },
+    private external?: { adapter: QueueSource; floor: Floor },
   ) {
     this.statePath = path.join(dataDir, 'queue.json');
     this.restore();

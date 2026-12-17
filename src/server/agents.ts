@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { AGENT_PROVIDERS, PROVIDER_META, isAgentEffort, providerMeta, providerNames, getPluginProviders, getAllProviders, type AgentProvider } from '../shared/providers.js';
+import { AGENT_PROVIDERS, PROVIDER_META, isAgentEffort, providerMeta, providerNames, type AgentProvider } from '../shared/providers.js';
 
 /**
  * Finds the provider represented by the configured executable.  Keep this deliberately based on
@@ -9,7 +9,7 @@ import { AGENT_PROVIDERS, PROVIDER_META, isAgentEffort, providerMeta, providerNa
  */
 export function configuredProvider(command: string): AgentProvider {
   const base = path.basename(command.replaceAll('\\', '/')).toLowerCase().replace(/\.(?:exe|cmd|bat|com)$/, '');
-  for (const p of getAllProviders()) {
+  for (const p of AGENT_PROVIDERS) {
     const meta = PROVIDER_META[p];
     if (!meta) continue;
     if (meta.matchesCommand?.(command)) return p as AgentProvider;
@@ -18,9 +18,9 @@ export function configuredProvider(command: string): AgentProvider {
   return 'custom';
 }
 
-/** The providers an office started with `configured` can hire: the ones it knows, the ones its plugins register, and a custom --agent only when that's what it was started with. */
+/** The providers an office started with `configured` can hire: the ones it knows, and a custom --agent only when that's what it was started with. */
 export function agentProviders(configured: AgentProvider): AgentProvider[] {
-  return [...AGENT_PROVIDERS, ...getPluginProviders()].filter((p) => p !== 'custom' || configured === 'custom') as AgentProvider[];
+  return AGENT_PROVIDERS.filter((p) => p !== 'custom' || configured === 'custom') as AgentProvider[];
 }
 
 /** The command a provider's CLI runs as: the office's --agent when that's this provider, else its own executable. */

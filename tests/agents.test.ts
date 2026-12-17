@@ -110,8 +110,8 @@ test('reasoning effort joins Claude for DeepSeek Harness', () => {
 test('every provider the office knows the CLI of takes a model and (but for Cursor) an effort, with the fields to pick them', () => {
   for (const provider of AGENT_PROVIDERS) {
     const meta = PROVIDER_META[provider];
-    if (provider === 'custom') {
-      // A custom --agent runs as it is: its settings are configured outside the office.
+    if (provider === 'custom' || provider === 'openfox') {
+      // A custom --agent runs as it is, and OpenFox takes the model configured in OpenFox settings.
       assert.equal(meta.validModel, undefined);
       assert.equal(meta.takesEffort, undefined);
       assert.ok(meta.unpicked);
@@ -157,21 +157,25 @@ test('Claude models go by the name of the model, not only its family', () => {
   assert.equal(claudeModelName('<synthetic>'), undefined);
 });
 
-test('a plugin-registered agent provider becomes hirable', async () => {
-  const { registerAgentProvider, unregisterAgentProvider, getPluginProviders, getAllProviders, providerMeta } = await import('../src/shared/providers.js');
-  // Register a provider the way a plugin does.
-  registerAgentProvider('openfox', { label: 'OpenFox', name: 'OpenFox', bin: 'openfox', usage: { reports: true, note: 'OpenFox usage is tracked by the OpenFox server.' } });
-  try {
-    assert.ok(getPluginProviders().includes('openfox'));
-    assert.ok(getAllProviders().includes('openfox'));
-    assert.equal(providerMeta('openfox')?.label, 'OpenFox');
-    // The office's hirable provider list now includes it, whatever the configured agent is.
-    assert.ok(agentProviders('claude').includes('openfox'));
-    assert.ok(agentProviders('custom').includes('openfox'));
-    // And the built-ins are all still there.
-    for (const p of AGENT_PROVIDERS.filter((x) => x !== 'custom')) assert.ok(agentProviders('claude').includes(p));
-  } finally {
-    unregisterAgentProvider('openfox');
-  }
-  assert.ok(!getPluginProviders().includes('openfox'), 'unregistered again');
+test('OpenFox is a built-in provider the office can hire, with no model or effort fields', () => {
+  const meta = PROVIDER_META.openfox;
+  assert.ok(meta);
+  assert.equal(meta.label, 'OpenFox');
+  assert.equal(meta.bin, 'openfox');
+  assert.ok(meta.bins?.includes('openfox'));
+  assert.ok(meta.bins?.includes('agent'));
+  assert.ok(meta.matchesCommand?.('/Users/me/agent-office-plugins/agentoffice-openfox/dist/agent.js'));
+  assert.ok(meta.matchesCommand?.('agent.js'));
+  assert.ok(meta.matchesCommand?.('openfox'));
+  assert.equal(meta.matchesCommand?.('/usr/local/bin/claude'), false);
+  assert.equal(meta.matchesCommand?.('codex'), false);
+  assert.equal(meta.validModel, undefined, 'OpenFox takes the model configured in OpenFox settings');
+  assert.equal(meta.takesEffort, undefined);
+  assert.deepEqual(meta.usage, { reports: true, note: 'OpenFox usage is tracked by the OpenFox server.' });
+  assert.equal(configuredProvider('openfox'), 'openfox');
+  assert.equal(configuredProvider('/usr/local/bin/openfox'), 'openfox');
+  assert.equal(configuredProvider('agent.js'), 'openfox');
+  // The office's hirable provider list includes it, whatever the configured agent is.
+  assert.ok(agentProviders('claude').includes('openfox'));
+  assert.ok(agentProviders('custom').includes('openfox'));
 });

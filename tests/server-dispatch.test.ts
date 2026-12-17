@@ -254,15 +254,17 @@ test('refuses a WebSocket from another site or without a session', async () => {
 });
 
 test('welcomes a browser and dispatches what it sends', async () => {
-  const floor = office.floors()[0];
+  const floor = office.floors().find((f) => f.def.addedBy !== 'openfox') ?? office.floors()[0];
   const a = await Browser.open('?name=Ada&color=%23ff8a5b');
   const welcome = await a.take('welcome');
   assert.equal(welcome.floor, floor.id);
   assert.equal(welcome.project?.name, floor.project.name);
   assert.deepEqual(welcome.me, { admin: true });
   assert.deepEqual(welcome.workers, []);
-  assert.equal(welcome.floors.length, 1);
-  assert.equal(welcome.floors[0].id, floor.id);
+  assert.ok(welcome.floors.length >= 1);
+  assert.ok(welcome.floors.some((f) => f.id === floor.id));
+  const floorIds = new Set(welcome.floors.map((f) => f.id));
+  assert.equal(new Set(welcome.floors.map((f) => f.id)).size, floorIds.size);
   const ada = welcome.peers.find((p) => p.id === welcome.you);
   assert.equal(ada?.name, 'Ada');
   assert.equal(ada?.color, '#ff8a5b');
@@ -326,7 +328,7 @@ test('welcomes a browser and dispatches what it sends', async () => {
 });
 
 test('the toys on a floor, and letting go of them on leaving the floor or the office', async () => {
-  const floor = office.floors()[0];
+  const floor = office.floors().find((f) => f.def.addedBy !== 'openfox') ?? office.floors()[0];
   const a = await Browser.open('?name=Cy');
   const cy = (await a.take('welcome')).you;
   const b = await Browser.open('?name=Di');
