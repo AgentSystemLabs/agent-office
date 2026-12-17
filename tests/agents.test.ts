@@ -91,7 +91,7 @@ test('model validation follows the provider', () => {
   assert.equal(validateWorkerModel('agent', 'codex', 'gpt-oss:20b'), undefined);
   assert.match(validateWorkerModel('agent', 'codex', '--yolo') ?? '', /Invalid Codex model/);
   assert.match(validateWorkerModel('agent', 'codex', 'gpt 5.5') ?? '', /Invalid Codex model/);
-  // Custom still takes none.
+  // Custom takes none in the office UI (managed in its own configuration).
   assert.match(validateWorkerModel('agent', 'custom', 'anything') ?? '', /Claude Code, OpenCode, Codex, Grok, Muse, DeepSeek Harness, Pi or Cursor/);
 });
 
@@ -110,8 +110,8 @@ test('reasoning effort joins Claude for DeepSeek Harness', () => {
 test('every provider the office knows the CLI of takes a model and (but for Cursor) an effort, with the fields to pick them', () => {
   for (const provider of AGENT_PROVIDERS) {
     const meta = PROVIDER_META[provider];
-    if (provider === 'custom') {
-      // A custom --agent is run as it is: the hire dialog says where its model comes from instead.
+    if (provider === 'custom' || provider === 'openfox') {
+      // A custom --agent runs as it is, and OpenFox takes the model configured in OpenFox settings.
       assert.equal(meta.validModel, undefined);
       assert.equal(meta.takesEffort, undefined);
       assert.ok(meta.unpicked);
@@ -155,4 +155,27 @@ test('Claude models go by the name of the model, not only its family', () => {
   assert.equal(claudeModelName('us.anthropic.claude-opus-5-5-v1:0'), 'Opus 5.5');
   assert.equal(claudeModelName('gpt-5.5'), undefined);
   assert.equal(claudeModelName('<synthetic>'), undefined);
+});
+
+test('OpenFox is a built-in provider the office can hire, with no model or effort fields', () => {
+  const meta = PROVIDER_META.openfox;
+  assert.ok(meta);
+  assert.equal(meta.label, 'OpenFox');
+  assert.equal(meta.bin, 'openfox');
+  assert.ok(meta.bins?.includes('openfox'));
+  assert.ok(meta.bins?.includes('agent'));
+  assert.ok(meta.matchesCommand?.('/Users/me/agent-office-plugins/agentoffice-openfox/dist/agent.js'));
+  assert.ok(meta.matchesCommand?.('agent.js'));
+  assert.ok(meta.matchesCommand?.('openfox'));
+  assert.equal(meta.matchesCommand?.('/usr/local/bin/claude'), false);
+  assert.equal(meta.matchesCommand?.('codex'), false);
+  assert.equal(meta.validModel, undefined, 'OpenFox takes the model configured in OpenFox settings');
+  assert.equal(meta.takesEffort, undefined);
+  assert.deepEqual(meta.usage, { reports: true, note: 'OpenFox usage is tracked by the OpenFox server.' });
+  assert.equal(configuredProvider('openfox'), 'openfox');
+  assert.equal(configuredProvider('/usr/local/bin/openfox'), 'openfox');
+  assert.equal(configuredProvider('agent.js'), 'openfox');
+  // The office's hirable provider list includes it, whatever the configured agent is.
+  assert.ok(agentProviders('claude').includes('openfox'));
+  assert.ok(agentProviders('custom').includes('openfox'));
 });

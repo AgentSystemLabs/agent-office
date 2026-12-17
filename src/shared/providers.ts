@@ -4,12 +4,20 @@
 //
 // Browser-safe: no node imports, the hire dialog reads this too.
 
-export const AGENT_PROVIDERS = ['claude', 'opencode', 'codex', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
+export const AGENT_PROVIDERS = ['claude', 'openfox', 'opencode', 'codex', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
 
-export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
+export type AgentProvider = (typeof AGENT_PROVIDERS)[number] | (string & {});
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
   return (AGENT_PROVIDERS as readonly unknown[]).includes(value);
+}
+
+/**
+ * Whether `value` names a provider the office can run: one of the ones it knows. The wire and saved
+ * state can hold anything, so anything that isn't one of these is a provider the office no longer knows.
+ */
+export function isKnownProvider(value: unknown): value is AgentProvider {
+  return isAgentProvider(value);
 }
 
 /** A Claude model alias the hire dialog and queue can request explicitly (see server/agents.ts). */
@@ -156,6 +164,10 @@ export interface ProviderMeta {
   name: string;
   /** The executable it runs as: an office started with `--agent <bin>` runs it (see server/agents.ts). None for a custom --agent. */
   bin?: string;
+  /** Alternate executable names or script basenames that also identify this provider. */
+  bins?: readonly string[];
+  /** Custom matcher for an arbitrary `--agent` command path or invocation. */
+  matchesCommand?: (command: string) => boolean;
   /** Takes a model picked for each worker: which ids (they end up on its command line, so they're checked). */
   validModel?: (value: unknown) => value is string;
   /** What asking for a model `validModel` turns down says. */
@@ -183,7 +195,7 @@ export interface ProviderMeta {
   };
 }
 
-export const PROVIDER_META: Record<AgentProvider, ProviderMeta> = {
+export const PROVIDER_META: Record<string, ProviderMeta> = {
   claude: {
     label: 'Claude Code',
     name: 'Claude Code',
@@ -198,6 +210,18 @@ export const PROVIDER_META: Record<AgentProvider, ProviderMeta> = {
     },
     takesEffort: true,
     usage: { tracked: true, note: 'Office usage and budget track Claude Code.' },
+  },
+  openfox: {
+    label: 'OpenFox',
+    name: 'OpenFox',
+    bin: 'openfox',
+    bins: ['openfox', 'agent'],
+    matchesCommand: (cmd: string) => /openfox/i.test(cmd) || /(?:^|[/\\])agent(\.js)?$/i.test(cmd),
+    unpicked: 'OpenFox agents use the model configured in OpenFox settings.',
+    usage: {
+      reports: true,
+      note: 'OpenFox usage is tracked by the OpenFox server.',
+    },
   },
   opencode: {
     label: 'OpenCode',
@@ -330,7 +354,7 @@ export const PROVIDER_META: Record<AgentProvider, ProviderMeta> = {
 
 /** What the table says about `provider`, when it's one (saved state and the wire can hold anything). */
 export function providerMeta(provider: unknown): ProviderMeta | undefined {
-  return isAgentProvider(provider) ? PROVIDER_META[provider] : undefined;
+  return typeof provider === 'string' ? PROVIDER_META[provider] : undefined;
 }
 
 /** Whether a model can be picked for a worker on `provider`. */
@@ -358,3 +382,4 @@ export function providerNames(has: (meta: ProviderMeta) => boolean): string {
   const names = AGENT_PROVIDERS.map((p) => PROVIDER_META[p]).filter(has).map((m) => m.name);
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('');
 }
+

@@ -1,6 +1,10 @@
 // The building's floors: riding the elevator between them and up to the roof, and adding and taking
 // off floors.
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { FloorClientMsg } from '../../../shared/protocol.js';
+import type { Ctx } from '../../office/context.js';
 import { ROOF } from '../../../shared/rooftop.js';
 import { arrivalSpot, str } from '../../office/input.js';
 import type { HandlerMap, ViewPieces } from './types.js';
@@ -26,7 +30,22 @@ export const floorHandlers = {
   },
   'floor.add'(ctx, c, msg) {
     const who = c.peer.name;
-    const repo = str(msg.repo, 200);
+    const repo = str(msg.repo, 400);
+    const isDir = repo.startsWith('/') || repo.startsWith('~') || existsSync(path.resolve(repo));
+    if (isDir) {
+      const dirPath = path.resolve(repo.startsWith('~') ? path.join(os.homedir(), repo.slice(1)) : repo);
+      if (existsSync(dirPath)) {
+        const name = path.basename(dirPath);
+        const res = ctx.building.addExisting(dirPath, name, who);
+        ctx.floorsChanged();
+        if (typeof res === 'string') return ctx.sendTo(c, { t: 'floor.added', repo, error: res });
+        const floor = ctx.openFloor(res);
+        if (!floor) return ctx.sendTo(c, { t: 'floor.added', repo, error: `Added ${name}, but couldn't open its floor` });
+        console.log(`  ${who} added a floor for ${name} (${dirPath})`);
+        ctx.toastAll(`🛗 New floor: ${name}, added by ${who}`);
+        return ctx.sendTo(c, { t: 'floor.added', repo, floor: floor.id });
+      }
+    }
     void ctx.building
       .add(
         repo,
@@ -77,5 +96,14 @@ export const floorHandlers = {
     const state = ctx.building.projectsDirState();
     ctx.broadcast({ t: 'projectsDir', state });
     ctx.toastAll(state.custom ? `📁 ${who} moved the workspace folder to ${state.dir}` : `📁 ${who} put the workspace folder back to ${state.dir}`);
+  },
+  'floor.maxFloors'(ctx, c, msg) {
+    const who = c.peer.name;
+    if (!ctx.meOf(c.accountId).admin) return ctx.warn(c, 'Only admins can change the max floors limit');
+    const n = Math.max(1, Math.min(2000, Math.floor(Number(msg.max) || 500)));
+    ctx.building.setMaxFloors(n, who);
+    const state = ctx.building.projectsDirState();
+    ctx.broadcast({ t: 'projectsDir', state });
+    ctx.toastAll(`🏢 ${who} set the max floors limit to ${n}`);
   },
 } satisfies HandlerMap<FloorClientMsg>;

@@ -166,6 +166,16 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const mapRow = h('div.seg', { role: 'radiogroup', 'aria-label': 'Map' });
   const mapNote = h('p.setting-note');
   const mapBad = h('p.setting-note.bad', { style: 'white-space: pre-line' });
+  const openFolderBtn = h(
+    'button.btn',
+    {
+      type: 'button',
+      title: 'Open custom maps folder on your computer',
+      onclick: () => net.send({ t: 'map.openFolder' }),
+    },
+    '📁 Open maps folder',
+  );
+  const mapActions = h('div.seg', { style: 'margin-top:8px' }, openFolderBtn);
   const paintMap = () => {
     const { pick, by, at, custom } = store.map;
     const choices = mapChoices(custom);
@@ -433,6 +443,29 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   });
   dirDefault.addEventListener('click', () => net.send({ t: 'floor.projectsDir', dir: '' }));
 
+  // Max floors / projects limit in building
+  const maxFloorsInput = h('input', { type: 'text', placeholder: '500', 'aria-label': 'Max floors limit', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
+  const maxFloorsSave = h('button.btn.primary', { type: 'button' }, 'Save');
+  const maxFloorsRow = h('div.webhook', {}, maxFloorsInput, maxFloorsSave);
+  const maxFloorsNote = h('p.setting-note');
+  const paintMaxFloors = () => {
+    const limit = store.projectsDir.maxFloors ?? 500;
+    const admin = store.me.admin;
+    maxFloorsInput.value = String(limit);
+    maxFloorsRow.classList.toggle('hidden', !admin);
+    maxFloorsNote.textContent = `The building displays up to ${limit} projects as floors. ${admin ? 'Admins can change this limit.' : 'An admin can change it.'}`;
+  };
+  paintMaxFloors();
+  const saveMaxFloors = () => {
+    const val = Number(maxFloorsInput.value);
+    if (!val || val < 1) return maxFloorsInput.focus();
+    net.send({ t: 'floor.maxFloors', max: val });
+  };
+  maxFloorsSave.addEventListener('click', saveMaxFloors);
+  maxFloorsInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveMaxFloors();
+  });
+
   // The dog on this floor: its name, breed and coat, for everyone here (see settings-dog.ts).
   const { section: dogSection, paint: paintDog } = dogSetting(net, (body) => setting('Office dog', 'floor', ...body));
 
@@ -460,11 +493,12 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
       setting('Team notifications (Slack / Discord)', 'office', h('div.webhook', {}, hookInput, hookSave), hookActions, hookStatus),
     ],
     building: [
-      setting('Map', 'office', mapRow, mapNote, mapBad),
+      setting('Map', 'office', mapRow, mapNote, mapActions, mapBad),
       setting('Holiday theme', 'office', themeRow, themeNote),
       ...(sky ? [sky.section] : []),
       dogSection,
       setting('Workspace folder', 'office', dirRow, dirActions, dirNote),
+      setting('Max floors / displayed projects', 'office', maxFloorsRow, maxFloorsNote),
     ],
     workers: [
       setting('Default worker', 'office', agentNow, agent.element, agentActions, agentNote),
@@ -514,7 +548,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const offMap = store.on('map', paintMap);
   const offLeave = store.on('leaveOnMerge', paintLeave);
   const offLimit = [store.on('machine', paintLimit), store.on('me', paintLimit)];
-  const offDir = [store.on('projectsDir', paintDir), store.on('me', paintDir)];
+  const offDir = [store.on('projectsDir', paintDir), store.on('projectsDir', paintMaxFloors), store.on('me', paintDir), store.on('me', paintMaxFloors)];
   const offPrompts = [store.on('prompts', paintAgent), store.on('prompts', paintPrompts), store.on('me', paintAgent), store.on('me', paintPrompts)];
   const modal = openModal(el, {
     doing: '⚙️ in settings',

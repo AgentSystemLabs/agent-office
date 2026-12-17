@@ -57,7 +57,22 @@ They're in `core/registry.ts`, and each is a field of `ctx`. Every registration 
 - **`providers/`** holds one adapter per agent CLI (see [Adding an agent provider](#adding-an-agent-provider)).
 - **`tunnel/`** is `agent-office tunnel`, the one part that runs on someone's own computer instead of the office's: it asks the office for the workers' web servers (`/api/services`, in `http/routes/services.ts`) and listens on each one's port there. It imports nothing from the office but what the two say to each other (`tunnel/wire.ts`) and the cookie's name.
 
-The rest of `src/server/` is a module per service or per thing a floor keeps (`dog.ts`, `jukebox.ts`, `queue.ts`, `meetings.ts`), made by the office or by each `Floor` (`floor.ts`).
+The rest of `src/server/` is a module per service or per thing a floor keeps (`dog.ts`, `jukebox.ts`, `queue.ts`, `meetings.ts`), made by the office or by each `Floor` (`floor.ts`). `building-store.ts` reads and writes `floors.json`.
+
+- **`integrations.ts`** wires the office's built-in connections into the core (`Integrations`, on `Ctx`): OpenFox (`openfox/`: projects as floors, tasks on the boards and the queue, dev servers, the openfox agent provider), GitHub & GitLab projects (`git-projects/`: multi-repo issues, pull requests and their config in a checkout's `.agent-office/git-projects.json`), and Jira boards (`jira/`: a custom board of User Stories, its config in `.agent-office/jira.json`). There is no plugin system: each one is in the core module it lives in, and `integrations.ts` is where they are put together.
+- **`connectors.ts`** holds the small interfaces the integrations implement (`IssuesSource`, `PullsSource`, `QueueSource`, `ServicesSource`, `BoardSource`), which `Floor` and `office/` ask for (see [Integrations](#integrations)).
+- **`openfox/`** is the OpenFox client (`client.ts`, HTTP to OpenFox's API, its base URL from `OPENFOX_PORT` or `OPENFOX_AGENT_OFFICE_BRIDGE`), `floors.ts` (`OpenFoxFloorProvider`: OpenFox projects → `FloorDef[]`, starred first, and `createFloor`), `floor-merge.ts` (merges OpenFox's floors into the building's own, never swapped for them), `issues.ts` (tasks → `GhIssue`), `queue.ts` (tasks ↔ the queue), and `services.ts` (dev server / multi-repo services on a floor's Services board). The `openfox` agent provider's metadata is in `shared/providers.ts`, its adapter in `providers/openfox.ts`.
+
+## Integrations
+
+The office's sources for boards, floors, services and the queue are held by `Integrations` (`integrations.ts`), not by any plugin system:
+
+- **An agent provider**: the `openfox` provider is one of `AGENT_PROVIDERS` in `shared/providers.ts` (its `PROVIDER_META` entry: bin, `hooksAs`, usage), and its adapter is `providers/openfox.ts`. `agentProviders()` offers every known provider, `custom` only when it's the configured `--agent`.
+- **A session page**: a provider hook may report `web_url` (or `embed_url`) for the session it started; the office keeps it as `WorkerInfo.sessionUrl` and the worker's terminal opens it as a tab. What is at the address is the provider's business.
+- **Floors** (`integrations.ts` → `openfox/floor-merge.ts`): OpenFox's projects are merged into the building with `mergeFloors`, never swapped in. A floor stays the same one when it is the same checkout, or the id OpenFox keeps for it. `floor.repos`/`floor.add` list the office's `gh` repos unless OpenFox is there to answer.
+- **Services** (`integrations.listServices`): `createLateServices` publishes OpenFox's rows beside the ones the office's own port scan finds, on their own timer, so its rows come and go as it starts and stops things.
+- **An issues board** (`integrations.issues`): `github.ts` uses the sources' rows when they have any, and asks `gh` when they have none, so a project they don't cover still shows its issues and the board's Refresh still means something. Pull requests are the git-projects source (`integrations.pulls`).
+- **Projects settings** (`/api/git-projects/projects`, `http/routes/projects.ts`): GET lists a floor's GitHub & GitLab projects (`integrations.listProjects`), POST saves them (`integrations.saveProjects`). The client's ⚙️ Settings button on the boards uses it.
 
 ## Shared
 

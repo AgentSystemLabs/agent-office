@@ -338,3 +338,13 @@ test('a pattern with a set number of rounds says so, and names them; a range is 
   assert.equal(f.start({ pattern: 'lead', rounds: 5 }), undefined);
   assert.equal(f.room.state().current!.rounds, 3);
 });
+
+test('a meeting seats workers with the OpenFox provider', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  assert.equal(f.start({ provider: 'openfox' }), undefined);
+  assert.equal(f.room.state().current?.provider, 'openfox');
+  assert.ok(f.workers.length > 0);
+  assert.equal(f.workers[0].provider, 'openfox');
+});
+
