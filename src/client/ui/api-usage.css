@@ -1,0 +1,109 @@
+/* The API-spending monitor's detail view (ui/api-usage.ts): a dark window to match the TV's screen. */
+
+.modal.api-usage {
+  background: #1b1d2e;
+  border-color: #2f3247;
+  box-shadow: 0 6px 0 #0e0f1a;
+  color: #f8f9fa;
+}
+.modal.api-usage header {
+  background: #22253a;
+  border-bottom-color: #2f3247;
+}
+.modal.api-usage footer {
+  background: #22253a;
+  border-top-color: #2f3247;
+}
+.modal.api-usage .note,
+.modal.api-usage .muted,
+.modal.api-usage .api-label,
+.modal.api-usage .api-note {
+  color: #9aa0b8;
+}
+.modal.api-usage .empty {
+  color: #9aa0b8;
+  font-size: 14px;
+}
+
+.api-usage .api-row {
+  border: 2px solid #2f3247;
+  border-radius: 14px;
+  background: #25283d;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.api-usage .api-row-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.api-usage .api-name {
+  font-weight: 900;
+  font-size: 16px;
+  flex: 1;
+  color: #f8f9fa;
+}
+.api-usage .pill {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 2px solid #2f3247;
+}
+.api-usage .pill.ok { background: #06d6a0; color: #1b1d2e; border-color: #06d6a0; }
+.api-usage .pill.manual { background: #ffd166; color: #1b1d2e; border-color: #ffd166; }
+.api-usage .pill.unavailable { background: #ef476f; color: #fff; border-color: #ef476f; }
+.api-usage .pill.unkeyed { background: #3a3d55; color: #9aa0b8; border-color: #3a3d55; }
+
+.api-usage .api-figures {
+  display: flex;
+  gap: 28px;
+  margin-bottom: 10px;
+}
+.api-usage .api-figure {
+  display: flex;
+  flex-direction: column;
+}
+.api-usage .api-num {
+  font-weight: 900;
+  font-size: 24px;
+  color: #f8f9fa;
+}
+.api-usage .api-num.muted { color: #9aa0b8; }
+.api-usage .api-label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.api-usage .api-whatsleft {
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: #f8f9fa;
+}
+.api-usage .api-whatsleft b { color: #5bc0eb; }
+
+.api-usage .api-units {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.api-usage .api-units li {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8f9fa;
+  background: #1b1d2e;
+  border: 2px solid #2f3247;
+  border-radius: 8px;
+  padding: 3px 8px;
+}
+.api-usage .api-units li .muted { margin-left: 6px; }
+
+.api-usage .api-note {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
