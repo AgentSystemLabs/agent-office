@@ -113,16 +113,14 @@ export class ApiUsageTexture {
     g.fill();
 
     const pad = 18;
-    // Provider name and emoji.
+    // Provider name, with its status right under it.
     g.textAlign = 'left';
     g.fillStyle = TEXT;
     g.font = `800 ${Math.round(w / 9.5)}px ${FONT}`;
     g.fillText(`${card.emoji} ${card.name}`, x + pad, y + 46);
-    g.fillStyle = MUTED;
+    g.fillStyle = color;
     g.font = `700 22px ${FONT}`;
-    g.textAlign = 'right';
-    g.fillText(card.status === 'ok' ? 'live' : card.status, x + w - pad, y + 46);
-    g.textAlign = 'left';
+    g.fillText(card.status === 'ok' ? 'live' : card.status, x + pad, y + 78);
 
     // The dollar amount left, or why there's no figure.
     const hasBalance = card.balanceUsd !== null;
@@ -134,9 +132,9 @@ export class ApiUsageTexture {
       g.font = `700 22px ${FONT}`;
       g.fillText('left', x + pad, y + 148);
     } else {
-      g.fillStyle = color;
+      g.fillStyle = MUTED;
       g.font = `800 34px ${FONT}`;
-      g.fillText('unavailable', x + pad, y + 112);
+      g.fillText('—', x + pad, y + 118);
     }
 
     // Used, and a bar against what's left + used.
