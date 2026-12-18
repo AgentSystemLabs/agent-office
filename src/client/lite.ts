@@ -5,6 +5,7 @@
 // anywhere in it.
 
 import { Net } from './net';
+import { Voice } from './voice';
 import { AVATAR_COLORS, loadProfile, loadSettings, saveProfile, store } from './state';
 import { randomLook } from '../shared/avatar';
 import { cloneLabel } from '../shared/floors';
@@ -41,6 +42,7 @@ if (new URLSearchParams(location.search).get('why') === 'webgl') {
 const saved = loadProfile();
 store.profile = { name: saved?.name ?? 'Guest', color: saved?.color ?? AVATAR_COLORS[1], look: saved?.look ?? randomLook() };
 const net = new Net(() => store.profile, () => null, true);
+const voice = new Voice(net);
 const settings = loadSettings();
 const notifier = new DesktopNotifier(() => settings.notify, (id) => openWorker(id));
 
@@ -54,6 +56,7 @@ net.onMessage((msg) => {
   routeChangesMessage(msg);
   routePullMessage(msg);
   routeWorktreeMessage(msg);
+  if (msg.t === 'rtc') void voice.handleSignal(msg.from, msg.data as never);
   switch (msg.t) {
     case 'welcome': {
       // Back from a restart on another version: this page's code is stale, so load the new one.
@@ -92,6 +95,38 @@ function offTheRoof() {
   const to = store.floors.find((f) => !f.cloning);
   if (to) net.send({ t: 'floor.go', floor: to.id });
 }
+
+// ---- Voice --------------------------------------------------------------------------------------
+// The 3D office's voice, from here too: 🎤 joins (the phone asks for the mic on that first tap) and a
+// later tap mutes. Voice is the floor you're on; a phone has no position to walk closer.
+const voiceBtn = $('voice');
+const unreachable = new Set<string>();
+function renderVoice() {
+  voiceBtn.classList.toggle('on', voice.inVoice && !voice.muted);
+  voiceBtn.classList.toggle('muted', voice.inVoice && voice.muted);
+  voiceBtn.textContent = voice.inVoice ? (voice.muted ? '🔇' : '🎙️') : '🎤';
+  voiceBtn.title = voice.inVoice ? (voice.muted ? 'Unmute (tap)' : 'Mute (tap)') : 'Join voice: talk to everyone in the office';
+  voiceBtn.setAttribute('aria-label', voiceBtn.title);
+}
+voice.onChange(renderVoice);
+voiceBtn.addEventListener('click', () => {
+  if (voice.inVoice) voice.toggleMute();
+  else void voice.joinVoice().then((err) => { if (err) toast(err, 'warn'); });
+});
+voice.onFailed((id) => {
+  if (unreachable.has(id)) return;
+  unreachable.add(id);
+  const who = store.peers.get(id)?.name ?? 'someone';
+  toast(`🎙️ Can't connect voice with ${who}: the office needs a TURN server (see self-hosting docs).`, 'warn');
+});
+/** Voice is the office's room: hear the floor you're on, not the others (as the 3D office does). */
+const syncVoice = () => {
+  voice.syncPeers();
+  for (const p of store.peers.values()) if (p.id !== store.you) voice.setVolume(p.id, store.onMyFloor(p) ? 1 : 0);
+};
+store.on('peers', syncVoice);
+store.on('floor', syncVoice);
+renderVoice();
 
 // ---- The floor you're on ------------------------------------------------------------------------
 const floorSelect = $('floor') as HTMLSelectElement;
