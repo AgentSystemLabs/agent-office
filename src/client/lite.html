@@ -20,8 +20,18 @@
     <main class="lite-main">
       <p id="floor-meta" class="lite-meta"></p>
       <div id="elsewhere" class="lite-elsewhere hidden"></div>
-      <h2 class="lite-h">Workers <span id="waiting-now" class="lite-waiting"></span></h2>
-      <ul id="workers" class="lite-workers"></ul>
+      <section id="needs-group" class="lite-group needs">
+        <h2 class="lite-h">Needs you <span id="waiting-now" class="lite-waiting"></span></h2>
+        <ul id="needs" class="lite-workers"></ul>
+      </section>
+      <section id="working-group" class="lite-group">
+        <h2 class="lite-h">Working</h2>
+        <ul id="working" class="lite-workers"></ul>
+      </section>
+      <section id="done-group" class="lite-group">
+        <h2 class="lite-h">Done</h2>
+        <ul id="done" class="lite-workers"></ul>
+      </section>
     </main>
     <nav class="lite-nav" aria-label="Office">
       <button id="btn-issues" class="btn" type="button">📌 Issues <span class="n"></span></button>

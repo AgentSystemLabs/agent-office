@@ -130,9 +130,23 @@ const lastStatus = new Map<string, string>();
 
 function renderWorkers() {
   const list = byUrgency(store.workers.values());
-  const ul = $('workers');
-  ul.replaceChildren(...list.map(workerCard));
-  if (!list.length) ul.append(h('li.lite-empty', {}, store.project ? 'Nobody is working on this floor. ✨ New task hires someone.' : 'No workers here.'));
+  // A triage inbox: the ones that need you on top (red), the ones at work next, the rest (done, sent
+  // home, asleep) last. Each group stays hidden while it's empty.
+  const needs = list.filter((w) => w.status === 'needs_input');
+  const done = list.filter((w) => w.status === 'done' || w.status === 'exited' || isAsleep(w.status));
+  const working = list.filter((w) => !needs.includes(w) && !done.includes(w));
+  const fill = (group: WorkerInfo[], id: string) => {
+    $(`${id}-group`).classList.toggle('hidden', !group.length);
+    $(id).replaceChildren(...group.map(workerCard));
+  };
+  fill(needs, 'needs');
+  fill(working, 'working');
+  fill(done, 'done');
+  // Nothing at all: keep one section so there's still something to read.
+  if (!list.length) {
+    $('working-group').classList.remove('hidden');
+    $('working').replaceChildren(h('li.lite-empty', {}, store.project ? 'Nobody is working on this floor. ✨ New task hires someone.' : 'No workers here.'));
+  }
   $('waiting-now').textContent = waitingLabel(waitingInOrder(list));
   renderTitle();
 }
@@ -348,6 +362,11 @@ function sendDoing(reconnected = false) {
   net.send({ t: 'doing', what, reading });
 }
 onModalChange(() => sendDoing());
+// A window over the page: the page itself (which the 2D view scrolls) shouldn't scroll behind it.
+onModalChange((open) => {
+  document.documentElement.classList.toggle('modal-open', open);
+  document.body.classList.toggle('modal-open', open);
+});
 onDoingChange(() => sendDoing());
 
 // ---- Notifications ------------------------------------------------------------------------------
