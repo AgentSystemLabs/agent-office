@@ -1,18 +1,13 @@
 /**
  * Voice and screen sharing: V to join voice (then push to talk), M to mute, sharing your screen, the
- * shared screens' thumbnails, watching one full screen, and which of them is up on the office TV.
+ * shared screens' thumbnails, and watching one full screen.
  */
 import type { Ctx } from '../../core/context';
 import { store } from '../../state';
 import { $, h, openModal, toast } from '../../ui/dom';
 
-export interface VoiceDeps {
-  /** The office TV, which shows a screen someone's sharing (see features/tv). */
-  tv: { show(stream: MediaStream | null): void };
-}
-
 /** Registers V and M, voice's messages, and listens for V coming up (captured) and the window losing focus. */
-export function installVoice(ctx: Ctx, deps: VoiceDeps) {
+export function installVoice(ctx: Ctx) {
   const { voice } = ctx;
 
   async function toggleVoice() {
@@ -68,10 +63,6 @@ export function installVoice(ctx: Ctx, deps: VoiceDeps) {
 
   function refreshShares() {
     const shares = currentShares();
-    // Remote shares win the TV; your own share is what others see anyway.
-    const pick = shares.find(([who]) => who !== 'You') ?? shares[0];
-    const stream = pick?.[1] ?? null;
-    deps.tv.show(stream);
     const box = $('shares');
     box.replaceChildren(
       ...shares
