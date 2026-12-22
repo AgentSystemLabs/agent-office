@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 /**
  * Carrying an issue card: off the issues board (or its window's ✋) into your hands, and E with it at
  * an empty desk, a worker, the queue, the meeting room or the herald hands it over; Q puts it back.
@@ -12,7 +13,7 @@ import { issuePrompt } from '../../ui/github/prompts';
 import { closeAllModals, h, toast } from '../../ui/dom';
 import { issueMeeting, type MeetingPreset } from '../../ui/meeting';
 import { worktreePref } from '../../ui/prompt';
-import { officeChoice } from '../../ui/provider';
+import { officeChoice, quickChoice } from '../../ui/provider';
 import { hiringPaused } from '../../ui/usage';
 import type { Interactable } from '../../world/types';
 
@@ -56,17 +57,17 @@ export function installCarrying(ctx: Ctx, deps: CarryingDeps) {
     deps.dropBall();
     const carrying = ctx.carrying();
     if (carrying?.issue === it.number) return;
-    if (carrying) toast(`📌 #${carrying.issue} went back on the board`);
+    if (carrying) toast(localText`📌 #${carrying.issue} went back on the board`);
     setCarrying({ issue: it.number, title: it.title });
     ctx.sound.paper();
-    toast(`✋ You took #${it.number} off the board: take it to an empty desk, a worker or the 📋 queue and press E`);
+    toast(localText`✋ You took #${it.number} off the board: take it to an empty desk, a worker or the 📋 queue and press E`);
   }
 
   /** Q, or E at the issues board: the card goes back where it came from. */
   function putBack() {
     const carrying = ctx.carrying();
     if (!carrying) return;
-    toast(`📌 #${carrying.issue} is back on the board`);
+    toast(localText`📌 #${carrying.issue} is back on the board`);
     setCarrying(null);
     ctx.sound.paper();
   }
@@ -96,7 +97,7 @@ export function installCarrying(ctx: Ctx, deps: CarryingDeps) {
       if (onQueue(card.issue)) toast(`#${card.issue} is already on the queue`, 'warn');
       else {
         const { provider, model, effort } = officeChoice(store.project);
-        ctx.net.send({ t: 'queue.add', prompt, title: `#${card.issue} ${card.title}`, issue: card.issue, provider, model, effort });
+        ctx.net.send({ t: 'queue.add', permission: quickChoice(provider)?.permission, prompt, title: `#${card.issue} ${card.title}`, issue: card.issue, provider, model, effort });
         putDown();
       }
       return true;
@@ -110,8 +111,8 @@ export function installCarrying(ctx: Ctx, deps: CarryingDeps) {
     // To the herald: someone's sent out for it, to the first free seat.
     if (it.kind === 'herald') {
       const deskId = deps.heraldSeat();
-      if (!deskId) toast('Every seat at the tables is taken', 'warn');
-      else if (hiringPaused()) toast('💸 Budget spent — hiring resumes tomorrow', 'warn');
+      if (!deskId) toast(localText('Every seat at the tables is taken'), 'warn');
+      else if (hiringPaused()) toast(localText('💸 Budget spent — hiring resumes tomorrow'), 'warn');
       else if (!deps.officeIsFull()) {
         const { provider, model, effort } = officeChoice(store.project);
         deps.heraldHires.set(deskId, { floor: store.floor, at: performance.now() });
@@ -122,7 +123,7 @@ export function installCarrying(ctx: Ctx, deps: CarryingDeps) {
     }
     if (it.kind !== 'desk' || !it.deskId) return false;
     const w = store.workerAtDesk(it.deskId);
-    const why = w ? cantTakeCard(w) : hiringPaused() ? '💸 Budget spent — hiring resumes tomorrow' : '';
+    const why = w ? cantTakeCard(w) : hiringPaused() ? localText('💸 Budget spent — hiring resumes tomorrow') : '';
     if (why) toast(why, 'warn');
     else if (w) {
       ctx.net.send({ t: 'worker.prompt', workerId: w.id, prompt, issue: card.issue });
@@ -148,45 +149,45 @@ export function installCarrying(ctx: Ctx, deps: CarryingDeps) {
 
   /** Why the worker at a desk can't be handed an issue card right now, or '' when it can. */
   function cantTakeCard(w: WorkerInfo): string {
-    if (w.kind === 'shell') return `${w.name} is a shell, not an agent`;
-    if (w.lost) return `${w.name}'s worktree was deleted — press E at its desk to fix it`;
-    if (isAsleep(w.status)) return `${w.name} is asleep — press R to resume first`;
-    if (w.status === 'needs_input') return `${w.name} is waiting on an answer — open the terminal first`;
+    if (w.kind === 'shell') return localText`${w.name} is a shell, not an agent`;
+    if (w.lost) return localText`${w.name}'s worktree was deleted — press E at its desk to fix it`;
+    if (isAsleep(w.status)) return localText`${w.name} is asleep — press R to resume first`;
+    if (w.status === 'needs_input') return localText`${w.name} is waiting on an answer — open the terminal first`;
     return '';
   }
 
   /** With an issue card in your hands: what E does with it here, and how to put it back. */
   function carryHint(card: CarriedIssue, it: Interactable | null): Hint {
-    const parts = (...mid: (HTMLElement | string)[]) => [h('span.title', {}, `🗂️ #${card.issue} in hand`), ...mid, key('Q', 'Put it back')];
+    const parts = (...mid: (HTMLElement | string)[]) => [h('span.title', {}, localText`🗂️ #${card.issue} in hand`), ...mid, key('Q', localText('Put it back'))];
     const aimedNote = deps.aimedNote();
-    if (it?.kind === 'issues') return aimedNote ? { k: String(aimedNote.number), parts: parts(key('E', `Swap it for #${aimedNote.number}`)) } : { k: '', parts: parts(key('E', 'Pin it back up')) };
-    if (it?.kind === 'ball') return { k: 'ball', parts: parts(aside('🏀 hands full')) };
+    if (it?.kind === 'issues') return aimedNote ? { k: String(aimedNote.number), parts: parts(key('E', localText`Swap it for #${aimedNote.number}`)) } : { k: '', parts: parts(key('E', localText('Pin it back up'))) };
+    if (it?.kind === 'ball') return { k: 'ball', parts: parts(aside(localText('🏀 hands full'))) };
     if (it?.kind === 'queue') {
       const on = onQueue(card.issue);
-      return { k: String(on), parts: parts(on ? aside('already on the queue') : key('E', 'Put it on the queue')) };
+      return { k: String(on), parts: parts(on ? aside(localText('already on the queue')) : key('E', localText('Put it on the queue'))) };
     }
     if (it?.kind === 'herald') {
       const paused = hiringPaused();
-      return { k: `herald|${paused}`, parts: parts(paused ? h('span.cost', {}, '💸 Budget spent — hiring resumes tomorrow') : key('E', 'Send someone out for it')) };
+      return { k: `herald|${paused}`, parts: parts(paused ? h('span.cost', {}, localText('💸 Budget spent — hiring resumes tomorrow')) : key('E', localText('Send someone out for it'))) };
     }
     if (it?.kind === 'meeting' || (it?.kind === 'desk' && it.deskId && ctx.plan().byId.get(it.deskId)?.room && !store.workerAtDesk(it.deskId))) {
-      return { k: 'meeting', parts: parts(key('E', 'Call a meeting about it')) };
+      return { k: 'meeting', parts: parts(key('E', localText('Call a meeting about it'))) };
     }
     if (it?.kind === 'desk' && it.deskId) {
       const w = store.workerAtDesk(it.deskId);
       if (!w) {
         const paused = hiringPaused();
-        return { k: String(paused), parts: parts(paused ? h('span.cost', {}, '💸 Budget spent — hiring resumes tomorrow') : key('E', 'Hire a worker for it')) };
+        return { k: String(paused), parts: parts(paused ? h('span.cost', {}, localText('💸 Budget spent — hiring resumes tomorrow')) : key('E', localText('Hire a worker for it'))) };
       }
       const why = cantTakeCard(w);
-      return { k: w.id + w.status + why, parts: parts(why ? aside(why) : key('E', `Hand it to ${w.name}`)) };
+      return { k: w.id + w.status + why, parts: parts(why ? aside(why) : key('E', localText`Hand it to ${w.name}`)) };
     }
     // Anything else works as usual, card in hand.
     if (it) {
       const rest = ctx.interactions.hint(it);
       return { k: rest.k, parts: parts(...rest.parts) };
     }
-    return { k: '', parts: parts(aside('take it to an empty desk, a worker or the 📋 queue')) };
+    return { k: '', parts: parts(aside(localText('take it to an empty desk, a worker or the 📋 queue'))) };
   }
 
   return { setCarrying, pickUp, dropCard, carryHint };

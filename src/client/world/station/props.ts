@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import type { PropConfig } from '../../../shared/maps';
 import { STATION_SIZE, type StationPropKind } from '../../../shared/maps/station-props';
@@ -181,14 +182,14 @@ function dispenser(kit: Kit, p: PropConfig): Interactable {
   g.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), metal, 0, 1.03, d / 2 + 0.06, false));
   g.add(mesh(box(w - 0.3, 0.05, 0.24), metal, 0, 0.64, d / 2 + 0.1, false));
   g.add(mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.14, 12), white, 0, 0.74, d / 2 + 0.1, false));
-  const sign = textPlane('☕ Hot drinks', { bg: '#0f1a26', color: '#cfeeff', border: '#3a5a78', size: 48 });
+  const sign = textPlane(localText('☕ Hot drinks'), { bg: '#0f1a26', color: '#cfeeff', border: '#3a5a78', size: 48 });
   sign.scale.multiplyScalar(0.6);
   sign.position.set(0, 2.25, d / 2 - 0.1);
   g.add(sign);
   kit.group.add(g);
   const r = p.rotY ?? 0;
   collide(kit, p.x, p.z, w * s, d * s, r, 99);
-  const it: Interactable = { kind: 'coffee', label: '☕ Drinks dispenser', x: p.x + Math.sin(r) * 1.1, y: g.position.y, z: p.z + Math.cos(r) * 1.1, radius: 1.5 };
+  const it: Interactable = { kind: 'coffee', label: localText('☕ Drinks dispenser'), x: p.x + Math.sin(r) * 1.1, y: g.position.y, z: p.z + Math.cos(r) * 1.1, radius: 1.5 };
   g.userData.interact = it;
   return it;
 }

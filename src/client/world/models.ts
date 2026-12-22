@@ -1,3 +1,4 @@
+import { ui as localText } from '../ui/language';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -106,7 +107,7 @@ export async function loadModel(name: ModelName): Promise<Model> {
  */
 export async function preloadModels(): Promise<void> {
   const names = (Object.keys(MODELS) as ModelName[]).filter((name) => MODELS[name].preload);
-  await Promise.all(names.map((name) => fetchModel(name).catch((err: unknown) => console.error(`${name}.glb didn't load`, err))));
+  await Promise.all(names.map((name) => fetchModel(name).catch((err: unknown) => console.error(localText`${name}.glb didn't load`, err))));
 }
 
 /** A copy of a `preload` model (see preloadModels()), or null if it couldn't be loaded. */

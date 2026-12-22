@@ -1,5 +1,6 @@
 // What each worker is working on (WorkerInfo.task): named from its latest prompts and tool calls,
 // by Claude for the providers the office names tasks for (see TaskNamer and ProviderAdapter.namesTasks).
+import { isCodexEnvironment } from '../../shared/providers.js';
 import { officePrompt } from '../prompts.js';
 import { providerAdapter } from '../providers/index.js';
 import { TaskNamer, fallbackTask } from '../tasks.js';
@@ -45,7 +46,8 @@ export class WorkerTasks {
     if (!clean || /^\/\S+$/.test(clean) || w.prompts.at(-1) === clean || clean === CARRY_ON_PROMPT) return;
     w.prompts = [...w.prompts, clean].slice(-TASK_PROMPTS);
     const hadTask = !!w.info.task;
-    if (!hadTask) w.info.task = fallbackTask(clean);
+    if (!hadTask || isCodexEnvironment(w.info.provider)) w.info.task = fallbackTask(clean);
+    if (isCodexEnvironment(w.info.provider)) w.info.prompt = prompt;
     if (!providerAdapter(w.info.provider)?.namesTasks) return;
     // "yes", "go ahead", "2": a reply within the same task, not worth a new name.
     if (hadTask && clean.length < 16) return;

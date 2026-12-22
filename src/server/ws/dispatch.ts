@@ -1,3 +1,4 @@
+import { acknowledge, canSubmit } from './submission.js';
 import type { ClientMsg } from '../../shared/protocol.js';
 import type { Ctx } from '../office/context.js';
 import type { Client } from '../office/client.js';
@@ -12,5 +13,16 @@ type AnyHandler = (ctx: Ctx, c: Client, msg: ClientMsg) => void;
  */
 export function dispatch(ctx: Ctx, c: Client, msg: ClientMsg): void {
   if (typeof msg.t !== 'string' || !Object.hasOwn(handlers, msg.t)) return;
+  if (!canSubmit(ctx, c)) {
+    acknowledge(ctx, c, msg, false);
+    ctx.warn(c, 'Only office administrators can use native sessions');
+    return;
+  }
+  if (['worker.spawn','worker.prompt','station.prompt','queue.add'].includes(msg.t) &&
+      'prompt' in msg && typeof msg.prompt === 'string' && msg.prompt.length > 20000) {
+    acknowledge(ctx, c, msg, false);
+    ctx.warn(c, 'The prompt exceeds 20,000 characters');
+    return;
+  }
   (handlers[msg.t] as AnyHandler)(ctx, c, msg);
 }

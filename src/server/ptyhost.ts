@@ -8,7 +8,7 @@
  */
 import { readFileSync, unlinkSync } from 'node:fs';
 import net from 'node:net';
-import * as pty from '@lydell/node-pty';
+import * as pty from './local-pty.js';
 import headless from '@xterm/headless';
 import serialize from '@xterm/addon-serialize';
 import { PTY_PROTOCOL, SCROLLBACK, readMessages, type FromHost, type SpawnOpts, type ToHost } from './ptys.js';

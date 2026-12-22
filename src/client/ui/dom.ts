@@ -1,3 +1,6 @@
+import { ui as localText } from './language';
+import { t as uiLabel, zh } from './language';
+
 type Attrs = Record<string, string | number | boolean | EventListener | undefined | null>;
 type Child = Node | string | number | null | undefined | false;
 
@@ -122,7 +125,7 @@ export function openModal(content: HTMLElement, opts: { escCloses?: boolean; onC
 /** The ✕ for a window that didn't bring its own: at the end of its header, or else on its top right corner. */
 function addCloseButton(content: HTMLElement, close: () => void) {
   if (content.querySelector('.close')) return;
-  const x = h('button.btn.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: close }, '✕');
+  const x = h('button.btn.close', { type: 'button', 'aria-label': localText('Close'), title: localText('Close (Esc)'), onclick: close }, '✕');
   const header = content.querySelector(':scope > header');
   if (header) return header.append(x);
   x.classList.add('corner');
@@ -135,7 +138,15 @@ export function closeAllModals() {
 
 export function toast(text: string, level: 'info' | 'warn' | 'error' = 'info'): HTMLElement {
   const el = h('div.toast', { class: level }, text);
-  document.getElementById('toasts')!.append(el);
+  const region = document.getElementById('toasts')!;
+  // Avoid stacking identical updates over a short form or a pending review.
+  const previous = region.lastElementChild;
+  if (previous?.textContent === text) {
+    if (previous.classList.contains('error') || (previous.classList.contains('warn') && level === 'info')) return previous as HTMLElement;
+    previous.remove();
+  }
+  while (region.childElementCount >= 3) region.firstElementChild?.remove();
+  region.append(el);
   setTimeout(() => {
     el.style.transition = 'opacity .3s';
     el.style.opacity = '0';
@@ -147,6 +158,7 @@ export function toast(text: string, level: 'info' | 'warn' | 'error' = 'info'): 
 export function timeAgo(iso: string | number): string {
   const t = typeof iso === 'number' ? iso : Date.parse(iso);
   const s = Math.max(0, (Date.now() - t) / 1000);
+  if (zh()) return s < 60 ? '剛剛' : s < 3600 ? Math.floor(s / 60) + ' 分鐘前' : s < 86400 ? Math.floor(s / 3600) + ' 小時前' : Math.floor(s / 86400) + ' 天前';
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
@@ -159,11 +171,14 @@ export function clip(text: string, max: number): string {
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  starting: 'starting',
-  idle: 'ready',
-  working: 'working',
-  needs_input: 'needs input',
-  done: 'done',
-  exited: 'exited',
-  offline: 'asleep',
+  starting: uiLabel('starting'),
+  untracked: uiLabel('untracked'),
+  idle: uiLabel('ready'),
+  working: uiLabel('working'),
+  needs_input: uiLabel('needs input'),
+  done: uiLabel('done'),
+  failed: uiLabel('failed'),
+  cancelled: uiLabel('cancelled'),
+  exited: uiLabel('exited'),
+  offline: uiLabel('asleep'),
 };

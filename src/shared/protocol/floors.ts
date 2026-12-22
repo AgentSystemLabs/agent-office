@@ -24,6 +24,7 @@ export interface ProjectInfo {
   agentCmd: string;
   defaultProvider: AgentProvider;
   agentProviders: AgentProvider[];
+  nativeCodex?: boolean;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { ui as localText } from './language';
 import './services.css';
 import type { ServiceInfo, ServicesState } from '../../shared/protocol';
 import { store } from '../state';
@@ -40,7 +41,7 @@ function elsewhere(s: ServicesState): boolean {
 
 function describe(svc: ServiceInfo): { who: string; color: string; branch?: string } {
   const w = store.workers.get(svc.workerId);
-  return { who: w?.name ?? 'A worker', color: w?.color ?? '#8d99ae', branch: w?.worktree?.branch };
+  return { who: w?.name ?? localText('A worker'), color: w?.color ?? '#8d99ae', branch: w?.worktree?.branch };
 }
 
 export function openServices() {
@@ -48,13 +49,13 @@ export function openServices() {
   let picked: number | null = null;
   let copied: number | null = null;
   const body = h('div.body.team.services');
-  const close = h('button.btn.close', { 'aria-label': 'Close' }, '✕');
+  const close = h('button.btn.close', { 'aria-label': localText('Close') }, '✕');
   const tabs = h('div.os-tabs');
-  const footer = h('footer', {}, h('span.grow', {}, 'Tunnels go through the office, so the office password still guards every page. Keep the terminal open while you look.'));
+  const footer = h('footer', {}, h('span.grow', {}, localText('Tunnels go through the office, so the office password still guards every page. Keep the terminal open while you look.')));
   const el = h(
     'div.modal',
-    { role: 'dialog', 'aria-label': 'Services', style: 'width:min(760px,100%)' },
-    h('header', {}, h('h2', {}, '🌐 Services'), tabs, close),
+    { role: 'dialog', 'aria-label': localText('Services'), style: 'width:min(760px,100%)' },
+    h('header', {}, h('h2', {}, localText('🌐 Services')), tabs, close),
     body,
     footer,
   );
@@ -75,15 +76,15 @@ export function openServices() {
       ),
     );
     footer.firstElementChild!.textContent = direct
-      ? 'Every link goes through the office, so the office sign-in still guards every page.'
-      : 'Tunnels go through the office, so the office password still guards every page. Keep the terminal open while you look.';
+      ? localText('Every link goes through the office, so the office sign-in still guards every page.')
+      : localText('Tunnels go through the office, so the office password still guards every page. Keep the terminal open while you look.');
     body.replaceChildren(
       h(
         'p.note',
         { style: 'margin:0 0 12px' },
         direct
-          ? 'Web servers the workers are running. Each has its own link on your Tailscale network: open it, or click the row to copy it for someone else on the network.'
-          : 'Web servers the workers are running. Click one to copy a command that opens it on your computer — run it in a terminal and the page opens by itself.',
+          ? localText('Web servers the workers are running. Each has its own link on your Tailscale network: open it, or click the row to copy it for someone else on the network.')
+          : localText('Web servers the workers are running. Click one to copy a command that opens it on your computer — run it in a terminal and the page opens by itself.'),
       ),
     );
     if (!direct && elsewhere(s)) {
@@ -91,17 +92,17 @@ export function openServices() {
         h(
           'div.svc-auto',
           {},
-          h('p', {}, '⚡ Open them all, by themselves'),
+          h('p', {}, localText('⚡ Open them all, by themselves')),
           h(
             'p.note',
             {},
-            'Run this on your computer and leave it running. Every server a worker starts opens on the same port there (',
+            localText('Run this on your computer and leave it running. Every server a worker starts opens on the same port there ('),
             h('code', {}, 'localhost:5173'),
-            ' is the worker’s), and closes when the worker stops it. It needs the ',
+            localText(' is the worker’s), and closes when the worker stops it. It needs the '),
             h('code', {}, 'agent-office'),
-            ' command on your computer: the install line in the README.',
+            localText(' command on your computer: the install line in the README.'),
           ),
-          h('div.cmd', {}, h('pre', {}, autoTunnel()), copyButton('Copy', () => autoTunnel())),
+          h('div.cmd', {}, h('pre', {}, autoTunnel()), copyButton(localText('Copy'), () => autoTunnel())),
         ),
       );
     }
@@ -110,8 +111,8 @@ export function openServices() {
         h(
           'div.svc-empty',
           {},
-          h('p', {}, 'Nothing running yet.'),
-          h('p.note', {}, 'When a worker starts a web server — ', h('code', {}, 'npm run dev'), ', a preview build, ', h('code', {}, 'python -m http.server'), ' — it shows up here within a few seconds. Try prompting: “start the dev server in the background so we can review it”.'),
+          h('p', {}, localText('Nothing running yet.')),
+          h('p.note', {}, localText('When a worker starts a web server — '), h('code', {}, 'npm run dev'), localText(', a preview build, '), h('code', {}, 'python -m http.server'), localText(' — it shows up here within a few seconds. Try prompting: “start the dev server in the background so we can review it”.')),
         ),
       );
       return;
@@ -120,18 +121,18 @@ export function openServices() {
     for (const svc of s.items) {
       const { who, color, branch } = describe(svc);
       const on = picked === svc.port;
-      const title = direct ? `Open ${serviceUrl(svc.port)}` : `Open ${serviceUrl(svc.port)} (needs the tunnel, unless the office runs on this computer)`;
-      const open = h('a.btn', { href: serviceUrl(svc.port), target: '_blank', rel: 'noopener', title }, 'Open ↗');
+      const title = direct ? localText`Open ${serviceUrl(svc.port)}` : localText`Open ${serviceUrl(svc.port)} (needs the tunnel, unless the office runs on this computer)`;
+      const open = h('a.btn', { href: serviceUrl(svc.port), target: '_blank', rel: 'noopener', title }, localText('Open ↗'));
       open.addEventListener('click', (e) => e.stopPropagation());
       const li = h(
         'li',
-        { class: on ? 'on' : '', tabindex: 0, role: 'button', title: direct ? 'Copy the link' : 'Copy the tunnel command' },
+        { class: on ? 'on' : '', tabindex: 0, role: 'button', title: direct ? localText('Copy the link') : localText('Copy the tunnel command') },
         h('span.dot', { style: `background:${color}` }),
         h(
           'div.svc-main',
           {},
           h('div.svc-title', {}, svc.title || svc.command),
-          h('div.svc-meta', {}, [who, branch ? `🌿 ${branch}` : '', svc.title ? svc.command : '', `started ${timeAgo(svc.since)}`].filter(Boolean).join(' · ')),
+          h('div.svc-meta', {}, [who, branch ? `🌿 ${branch}` : '', svc.title ? svc.command : '', localText`started ${timeAgo(svc.since)}`].filter(Boolean).join(' · ')),
         ),
         h('span.svc-port', {}, `:${svc.port}`),
         open,
@@ -151,25 +152,25 @@ export function openServices() {
     if (svc && direct) {
       body.append(
         copied === svc.port
-          ? h('p.team-status.ok', {}, `✅ Copied ${serviceUrl(svc.port)}. Anyone on the network who's signed in to the office can open it.`)
-          : h('p.team-status', {}, `The link for :${svc.port}: ${serviceUrl(svc.port)}`),
+          ? h('p.team-status.ok', {}, localText`✅ Copied ${serviceUrl(svc.port)}. Anyone on the network who's signed in to the office can open it.`)
+          : h('p.team-status', {}, localText`The link for :${svc.port}: ${serviceUrl(svc.port)}`),
       );
     } else if (svc) {
       const cmd = serviceTunnel(s, svc.port, os);
       body.append(
         copied === svc.port
-          ? h('p.team-status.ok', {}, `✅ Copied. Paste it in a terminal: it opens ${serviceUrl(svc.port)} once the tunnel is up.`)
-          : h('p.team-status', {}, `The command for :${svc.port} — run it in a terminal, and it opens ${serviceUrl(svc.port)}.`),
-        h('div.cmd', {}, h('pre', {}, cmd), copyButton('Copy', () => cmd)),
+          ? h('p.team-status.ok', {}, localText`✅ Copied. Paste it in a terminal: it opens ${serviceUrl(svc.port)} once the tunnel is up.`)
+          : h('p.team-status', {}, localText`The command for :${svc.port} — run it in a terminal, and it opens ${serviceUrl(svc.port)}.`),
+        h('div.cmd', {}, h('pre', {}, cmd), copyButton(localText('Copy'), () => cmd)),
       );
     } else if (picked !== null) {
-      body.append(h('p.team-status.error', {}, `The server on :${picked} stopped.`));
+      body.append(h('p.team-status.error', {}, localText`The server on :${picked} stopped.`));
     }
     if (direct) return;
     body.append(
       s.ssh
-        ? h('p.note', {}, 'It uses the same SSH access as the office. Not invited yourself (you set the office up)? Run ', h('code', {}, `${s.deploy ?? 'deploy/aws.sh'} service <port>`), ' instead.')
-        : h('p.note', {}, 'Replace ', h('code', {}, 'you@your-server'), ' with how you SSH to the office\'s machine. If the office runs on this computer, just click Open.'),
+        ? h('p.note', {}, localText('It uses the same SSH access as the office. Not invited yourself (you set the office up)? Run '), h('code', {}, `${s.deploy ?? 'deploy/aws.sh'} service <port>`), localText(' instead.'))
+        : h('p.note', {}, localText('Replace '), h('code', {}, 'you@your-server'), localText(' with how you SSH to the office\'s machine. If the office runs on this computer, just click Open.')),
     );
   };
 
@@ -177,7 +178,7 @@ export function openServices() {
   // Keeps "up 5m" fresh.
   const tick = setInterval(render, 30_000);
   const modal = openModal(el, {
-    doing: '🌐 at the services board',
+    doing: localText('🌐 at the services board'),
     onClose: () => {
       unsubs.forEach((u) => u());
       clearInterval(tick);

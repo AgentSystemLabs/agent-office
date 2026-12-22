@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import * as pty from '@lydell/node-pty';
+import * as pty from './local-pty.js';
 import type { SignInKind, SignInState, SignInsState } from '../shared/protocol.js';
 
 /*

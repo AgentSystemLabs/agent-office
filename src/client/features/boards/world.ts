@@ -1,3 +1,6 @@
+import { notice } from '../../ui/notices';
+import { placeLabel } from '../../ui/work-labels';
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import type { GhIssue, GhPull, GhState, QueueState, QueueTask, ServiceInfo, WorkerInfo } from '../../../shared/protocol';
 import { store, workerForPull } from '../../state';
@@ -98,7 +101,7 @@ export class BoardTexture {
     }
     const open = (state.items as (GhIssue | GhPull)[]).filter((i) => i.state === 'OPEN');
     if (!open.length) {
-      const note = state.error ? `⚠️ ${state.error}` : state.loading && !state.fetchedAt ? 'Loading…' : this.kind === 'issues' ? 'No open issues 🎉' : 'No open PRs';
+      const note = state.error ? `⚠️ ${notice(state.error)}` : state.loading && !state.fetchedAt ? localText('Loading…') : this.kind === 'issues' ? localText('No open issues 🎉') : localText('No open PRs');
       g.font = '800 40px Nunito, ui-rounded, system-ui, sans-serif';
       const lines = wrap(g, note.replace(/`/g, ''), 760, 4);
       const boxH = 60 + lines.length * 50;
@@ -166,7 +169,7 @@ export class BoardTexture {
         g.stroke();
         g.fillStyle = '#5c5f73';
         g.font = `800 ${Math.round(fs * 0.78)}px Nunito, ui-rounded, system-ui, sans-serif`;
-        g.fillText(clip(g, `${w.name} · ${store.plan().byId.get(w.deskId)?.label ?? 'desk'}`, nw - 28 - r * 2 - 8), -nw / 2 + 14 + r * 2 + 8, y + fs * 0.28);
+        g.fillText(clip(g, `${w.name} · ${placeLabel(store.plan().byId.get(w.deskId)?.label ?? 'desk')}`, nw - 28 - r * 2 - 8), -nw / 2 + 14 + r * 2 + 8, y + fs * 0.28);
       }
       g.beginPath();
       g.arc(0, -nh / 2 + 10, 11, 0, Math.PI * 2);
@@ -181,7 +184,7 @@ export class BoardTexture {
       g.fillStyle = '#2b2d42';
       g.font = '800 26px Nunito, ui-rounded, system-ui, sans-serif';
       g.textAlign = 'right';
-      g.fillText(`+${open.length - cols * rows} more`, W - 20, H - 16);
+      g.fillText(localText`+${open.length - cols * rows} more`, W - 20, H - 16);
       g.textAlign = 'left';
     }
     this.texture.needsUpdate = true;
@@ -207,7 +210,7 @@ export class ServicesBoardTexture {
   render(items: ServiceInfo[], workers: Map<string, WorkerInfo>) {
     const rows = items.map((s) => {
       const w = workers.get(s.workerId);
-      return { port: s.port, title: s.title || s.command, who: [w?.name ?? 'A worker', w?.worktree?.branch].filter(Boolean).join(' · '), color: w?.color ?? '#8d99ae' };
+      return { port: s.port, title: s.title || s.command, who: [w?.name ?? localText('A worker'), w?.worktree?.branch].filter(Boolean).join(' · '), color: w?.color ?? '#8d99ae' };
     });
     // Worker updates stream in constantly; only redraw when what's shown changes.
     const key = JSON.stringify(rows);
@@ -225,10 +228,10 @@ export class ServicesBoardTexture {
       g.textAlign = 'center';
       g.fillStyle = '#e9ecef';
       g.font = '900 52px Nunito, ui-rounded, system-ui, sans-serif';
-      g.fillText('No web servers running', W / 2, H / 2 - 20);
+      g.fillText(localText('No web servers running'), W / 2, H / 2 - 20);
       g.fillStyle = 'rgba(233,236,239,.6)';
       g.font = '700 32px Nunito, ui-rounded, system-ui, sans-serif';
-      g.fillText('When a worker starts one, it shows up here', W / 2, H / 2 + 36);
+      g.fillText(localText('When a worker starts one, it shows up here'), W / 2, H / 2 + 36);
       g.textAlign = 'left';
       this.texture.needsUpdate = true;
       return;
@@ -264,7 +267,7 @@ export class ServicesBoardTexture {
       g.fillStyle = '#e9ecef';
       g.font = '800 26px Nunito, ui-rounded, system-ui, sans-serif';
       g.textAlign = 'right';
-      g.fillText(`+${rows.length - shown.length} more`, W - 24, H - 10);
+      g.fillText(localText`+${rows.length - shown.length} more`, W - 24, H - 10);
       g.textAlign = 'left';
     }
     this.texture.needsUpdate = true;
@@ -295,18 +298,18 @@ export class QueueBoardTexture {
     const rows = [
       ...running.map((t) => {
         const w = t.workerId ? workers.get(t.workerId) : undefined;
-        const st = { starting: 'starting', idle: 'ready', working: 'working', needs_input: 'needs input ✋', done: 'done', exited: 'stopped', offline: 'asleep' }[w?.status ?? 'working'];
-        return { icon: '🤖', text: name(t), side: `${t.workerName ?? 'a worker'} · ${st}`, color: '#1e8f4e' };
+        const st = { starting: localText('starting'), untracked: localText('untracked'), idle: localText('ready'), working: localText('working'), needs_input: localText('needs input ✋'), done: localText('done'), failed: localText('failed'), cancelled: localText('cancelled'), exited: localText('stopped'), offline: localText('asleep') }[w?.status ?? 'working'];
+        return { icon: '🤖', text: name(t), side: `${t.workerName ?? localText('a worker')} · ${st}`, color: '#1e8f4e' };
       }),
-      ...queued.map((t, i) => ({ icon: '⏳', text: name(t), side: i === 0 ? 'up next' : `${i + 1}${['th', 'st', 'nd', 'rd'][i + 1 <= 3 ? i + 1 : 0]} in line`, color: '#2b2d42' })),
+      ...queued.map((t, i) => ({ icon: '⏳', text: name(t), side: i === 0 ? localText('up next') : localText`${i + 1}${['th', 'st', 'nd', 'rd'][i + 1 <= 3 ? i + 1 : 0]} in line`, color: '#2b2d42' })),
       ...done.map((t) => ({
         icon: t.outcome === 'done' ? '✅' : '⚠️',
         text: name(t),
-        side: t.pr ? `PR #${t.pr.number}${t.pr.state === 'MERGED' ? ' · merged' : ''}` : t.outcome === 'done' ? 'done' : t.outcome === 'failed' ? "didn't start" : t.outcome === 'killed' ? 'sent home' : 'stopped',
+        side: t.pr ? localText`PR #${t.pr.number}${t.pr.state === 'MERGED' ? localText(' · merged') : ''}` : t.outcome === 'done' ? localText('done') : t.outcome === 'failed' ? (t.workerId ? localText('failed') : localText("didn't start")) : t.outcome === 'cancelled' ? localText('cancelled') : t.outcome === 'killed' ? localText('sent home') : localText('stopped'),
         color: '#8a8f98',
       })),
     ];
-    const summary = state.maxWorkers === 0 ? 'paused' : `${running.length} working · ${queued.length} waiting · up to ${state.maxWorkers} at once`;
+    const summary = state.maxWorkers === 0 ? localText('paused') : localText`${running.length} working · ${queued.length} waiting · up to ${state.maxWorkers} at once`;
     const key = JSON.stringify([rows, summary]);
     if (key === this.drawn) return;
     this.drawn = key;
@@ -332,7 +335,7 @@ export class QueueBoardTexture {
     g.textAlign = 'left';
     g.fillStyle = '#1f5fbf';
     g.font = `900 52px ${font}`;
-    g.fillText('Task queue', 40, 76);
+    g.fillText(localText('Task queue'), 40, 76);
     // A hand-drawn underline.
     g.strokeStyle = '#1f5fbf';
     g.lineWidth = 5;
@@ -350,10 +353,10 @@ export class QueueBoardTexture {
       g.textAlign = 'center';
       g.fillStyle = '#2b2d42';
       g.font = `900 50px ${font}`;
-      g.fillText('Nothing queued', W / 2, H / 2 - 10);
+      g.fillText(localText('Nothing queued'), W / 2, H / 2 - 10);
       g.fillStyle = '#6b7280';
       g.font = `700 30px ${font}`;
-      g.fillText('Add issues from the 📌 Issues board, or press E here', W / 2, H / 2 + 44);
+      g.fillText(localText('Add issues from the 📌 Issues board, or press E here'), W / 2, H / 2 + 44);
       g.textAlign = 'left';
       this.texture.needsUpdate = true;
       return;
@@ -386,7 +389,7 @@ export class QueueBoardTexture {
       g.fillStyle = '#6b7280';
       g.font = `800 24px ${font}`;
       g.textAlign = 'right';
-      g.fillText(`+${rows.length - shown.length} more`, W - 44, H - 34);
+      g.fillText(localText`+${rows.length - shown.length} more`, W - 44, H - 34);
       g.textAlign = 'left';
     }
     this.texture.needsUpdate = true;

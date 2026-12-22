@@ -30,7 +30,7 @@
 .queue-title { font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-title a { color: inherit; text-decoration: none; }
 .queue-title a:hover { text-decoration: underline; }
-.queue-meta { font-size: 12px; font-weight: 700; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-meta { font-size: 12px; font-weight: 700; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .queue-actions { display: flex; gap: 4px; flex: none; }
 .queue-actions .btn { padding: 3px 9px; font-size: 13px; text-decoration: none; color: inherit; }
 .queue-limit { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; color: var(--muted); white-space: nowrap; }
@@ -39,4 +39,7 @@
 .queue-empty { margin-top: 16px; text-align: center; padding: 18px 8px; border: 3px dashed var(--muted); border-radius: 14px; font-weight: 800; }
 @media (max-width: 640px) {
   .queue-limit span { display: none; }
+  .queue-list li { flex-wrap: wrap; gap: 6px; }
+  .queue-list .queue-actions { flex-wrap: wrap; flex: 1 0 100%; justify-content: flex-end; }
+  .queue-list .queue-actions button { min-height: 32px; }
 }

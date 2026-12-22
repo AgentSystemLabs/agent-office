@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { AGENT_PROVIDERS, PROVIDER_META, isAgentEffort, providerMeta, providerNames, type AgentProvider } from '../shared/providers.js';
+import { nativeEnabled } from './native/rpc.js';
+import { AGENT_PROVIDERS, PROVIDER_META, isCodexEnvironment, providerMeta, providerNames, savedEffort, type AgentProvider } from '../shared/providers.js';
 
 /**
  * Finds the provider represented by the configured executable.  Keep this deliberately based on
@@ -14,11 +15,12 @@ export function configuredProvider(command: string): AgentProvider {
 
 /** The providers an office started with `configured` can hire: the ones it knows, and a custom --agent only when that's what it was started with. */
 export function agentProviders(configured: AgentProvider): AgentProvider[] {
-  return AGENT_PROVIDERS.filter((p) => p !== 'custom' || configured === 'custom');
+  return AGENT_PROVIDERS.filter((p) => (p !== 'custom' || configured === 'custom') && (!nativeEnabled() || p !== 'codex'));
 }
 
 /** The command a provider's CLI runs as: the office's --agent when that's this provider, else its own executable. */
 export function providerCommand(provider: AgentProvider, agentCmd: string): string {
+  if (isCodexEnvironment(provider)) return process.env.AGENT_OFFICE_CODEX_BINARY || (configuredProvider(agentCmd) === 'codex' ? agentCmd : 'codex');
   return configuredProvider(agentCmd) === provider ? agentCmd : (PROVIDER_META[provider].bin ?? agentCmd);
 }
 
@@ -35,5 +37,5 @@ export function validateWorkerEffort(kind: 'agent' | 'shell', provider: AgentPro
   if (effort === undefined) return undefined;
   if (kind === 'shell') return 'Shell workers do not have a reasoning effort';
   if (!providerMeta(provider)?.takesEffort) return `Reasoning effort can only be selected for ${providerNames((m) => !!m.takesEffort)} workers`;
-  return isAgentEffort(effort) ? undefined : 'Invalid effort (expected low, medium, high, xhigh or max)';
+  return savedEffort(provider, effort) ? undefined : 'Invalid effort for this provider';
 }

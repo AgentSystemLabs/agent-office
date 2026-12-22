@@ -6,7 +6,7 @@ import type { Floor } from '../floor.js';
 import { nextFreeSeat } from '../../shared/layout.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import type { Ctx } from '../office/context.js';
-import { str } from '../office/input.js';
+import { tellWorker } from '../workers/messages.js';
 import { readBody, send } from '../http/util.js';
 
 /**
@@ -102,29 +102,21 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
         results.push({ worker: w.name, id: w.id, skipped: 'it had already gone' });
         continue;
       }
-      ctx.toastFloor(floor, why ? `🏠 ${who} sent ${w.name} home: ${why}` : `${who} sent ${w.name} home`);
       const { note, error } = await floor.sendHome(w.id, ask.cleanup);
+      const went = floor.workers.get(w.id) !== w;
+      if (went) ctx.toastFloor(floor, why ? `🏠 ${who} sent ${w.name} home: ${why}` : `${who} sent ${w.name} home`);
       if (note) ctx.toastFloor(floor, note);
       if (error) ctx.toastFloor(floor, error, 'warn');
-      results.push({ worker: w.name, id: w.id, went: true, ...(note ? { note } : {}), ...(error ? { error } : {}) });
+      results.push({ worker: w.name, id: w.id, went, ...(note ? { note } : {}), ...(error ? { error } : {}) });
     }
     return send(res, 200, { results });
   }
 
   if (action === '/tell') {
-    const b = (body ?? {}) as { worker?: unknown; prompt?: unknown };
-    const w = findWorker(floor.workers.list(), str(b.worker, 64));
-    if (typeof w === 'string') return send(res, 404, { error: w });
-    if (w.id === me.id) return send(res, 400, { error: "That's you" });
-    // A shell would run it as a command, in someone's terminal.
-    if (w.kind !== 'agent') return send(res, 400, { error: `${w.name} is a shell, not an agent` });
-    const text = str(b.prompt, 20000).replace(/\r\n?/g, '\n').trim();
-    if (!text) return send(res, 400, { error: 'Say what to tell it: prompt' });
-    let err = floor.workers.prompt(w.id, text, who);
-    // Stopped or asleep: it wakes up with this as its next message.
-    if (err === 'Worker is not running') err = floor.workers.resume(w.id, text);
-    if (err) return send(res, 400, { error: err });
-    return send(res, 200, { ok: true, worker: row(w.id) });
+    const result = tellWorker(floor.workers, me, body);
+    if ('error' in result) return send(res, result.status, { error: result.error });
+    ctx.toastFloor(floor, result.notice);
+    return send(res, 200, { ok: true, worker: row(result.target.id) });
   }
 
   if (action === '/pr') {
@@ -154,7 +146,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
   if (!ctx.floors.has(floor.id)) return send(res, 410, { error: 'This floor closed' });
   // It runs as whoever the asking worker runs as.
   const owner = floor.workers.ownerOf(me.id);
-  const r = floor.workers.spawn(desk, who, ask.prompt, worktree, 'agent', provider, ask.model, ask.effort, undefined, owner);
+  const r = floor.workers.spawn(desk, who, ask.prompt, worktree, 'agent', provider, ask.model, ask.effort, undefined, owner, [], undefined, undefined, undefined, ask.profile);
   if (typeof r === 'string') return send(res, 400, { error: r });
   ctx.toastFloor(floor, `${who} hired ${r.name}${ask.issue ? ` for issue #${ask.issue}` : ' with a task'}`);
   if (ask.issue) {

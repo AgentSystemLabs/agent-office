@@ -9,6 +9,8 @@ export type MeetingPattern = 'debate' | 'lead' | 'mapreduce' | 'redblue' | 'revi
 export interface MeetingSeat {
   /** Its part in the meeting, e.g. "Skeptic", "Red team" or "Security". */
   role: string;
+  /** Only built-in roles may be localized for display. */
+  defaultRole?: boolean;
   /** Its chair (see MEETING_SEATS in layout). */
   deskId: string;
   workerId?: string;
@@ -118,6 +120,7 @@ export interface MeetingState {
 
 /** What calling a meeting asks for (see shared/meetings.ts for each pattern's defaults and limits). */
 export interface MeetingRequest {
+  permission?: import('./queue.js').QueueTask['permission'];
   pattern: MeetingPattern;
   prompt: string;
   title?: string;

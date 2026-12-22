@@ -1,3 +1,4 @@
+import { nativeEnabled } from '../native/rpc.js';
 import type http from 'node:http';
 import type { Session } from '../auth.js';
 import { RELAY_LOGIN, relayRequest, signInPage, stoppedPage, tunneledService } from '../relay.js';
@@ -71,9 +72,13 @@ export function requestHandler(ctx: Ctx, routes: readonly Route[]) {
         res.writeHead(302, { location: p === '/lite' ? '/login?next=/lite' : '/login' }).end();
         return;
       }
+      if (nativeEnabled() && (req.socket.remoteAddress !== '127.0.0.1' || !ctx.meOf(session.account?.id).admin)) {
+        return send(res, 403, { error: 'Only office administrators can use native sessions' });
+      }
       for (const route of signedIn) if (route.auth === 'session' && matches(route, req.method, p)) return await route.handle(ctx, { ...r, session });
     } catch (err) {
-      console.error(err);
+      if (!nativeEnabled()) console.error(err);
+      else console.error('本機辦公室處理請求時發生錯誤，未記錄請求內容。');
       if (!res.headersSent) send(res, 500, { error: 'Internal error' });
     }
   };

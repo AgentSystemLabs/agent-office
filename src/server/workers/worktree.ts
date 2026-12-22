@@ -266,7 +266,7 @@ export class WorkerTrees {
   watchFolder(w: Worker) {
     if (!w.info.worktree || w.rebuilding) return;
     const was = !!w.info.lost;
-    if (!this.checkLost(w) && was && !w.pty && !w.dsh) this.ctx.resume(w.info.id);
+    if (!this.checkLost(w) && was && !w.pty && !w.dsh && !w.native) this.ctx.resume(w.info.id);
   }
 
   /**
@@ -311,7 +311,7 @@ export class WorkerTrees {
     }
     for (const o of stranded) if (!this.checkLost(o)) this.restartIn(o);
     if (!stranded.length) {
-      if (!w.pty && !w.dsh) this.ctx.resume(id);
+      if (!w.pty && !w.dsh && !w.native) this.ctx.resume(id);
       return { note: `${info.name}'s worktree is already there` };
     }
     return { rebuilt: true, note: froms.join('; ') || undefined };
@@ -323,6 +323,11 @@ export class WorkerTrees {
    */
   private restartIn(w: Worker) {
     const proc = w.pty;
+    if (w.native) {
+      w.native.close(true);
+      w.native = undefined;
+      if (w.info.native) w.info.native.interrupted = midTurn(w);
+    }
     const session = w.dsh;
     if (proc || session) {
       if (midTurn(w)) w.interrupted = true;

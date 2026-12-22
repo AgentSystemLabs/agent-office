@@ -50,13 +50,35 @@ test('rejects foreign session metadata, outside paths and symlink escapes', t =>
   const outside = path.join(home, 'rollout-other-thread-1.jsonl');
   writeFileSync(outside, header() + event() + '\n');
   assert.equal(reader.read(outside, 'thread-1', home), undefined);
-  const link = path.join(home, 'sessions', 'rollout-link-thread-1.jsonl');
-  symlinkSync(outside, link);
-  assert.equal(reader.read(link, 'thread-1', home), undefined);
+  const external = path.join(home, 'outside-sessions');
+  mkdirSync(external);
+  const name = 'rollout-link-thread-1.jsonl';
+  writeFileSync(path.join(external, name), header() + event() + '\n');
+  const link = path.join(home, 'sessions', 'external');
+  symlinkSync(external, link, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(reader.read(path.join(link, name), 'thread-1', home), undefined);
 });
 
 test('bounded tail recovers cumulative usage after large non-metric records', t => {
   const { home, file } = fixture(t);
   writeFileSync(file, header() + JSON.stringify({ type: 'response_item', payload: 'x'.repeat(5 * 1024 * 1024) }) + '\n' + event() + '\n');
   assert.deepEqual(new CodexUsageReader().read(file, 'thread-1', home), codexTokenUsage(totals()));
+});
+
+test('reads only valid model metadata, at stable byte positions even with multilingual text', t => {
+  const { home, file } = fixture(t);
+  const reader = new CodexUsageReader();
+  const prefix = header() + JSON.stringify({ type: 'response_item', payload: '測試' }) + '\n';
+  const item = JSON.stringify({ type: 'turn_context', payload: { model: 'first', effort: 'high', turn_id: 'one' } }) + '\n';
+  writeFileSync(file, prefix + item);
+  reader.read(file, 'thread-1', home);
+  assert.deepEqual(reader.context, { model: 'first', effort: 'high', turnId: 'one', position: Buffer.byteLength(prefix) });
+  const settings = (thread_id: string) => JSON.stringify({ type: 'event_msg', payload: {
+    type: 'thread_settings_applied', thread_id, thread_settings: { model: 'second', reasoning_effort: 'minimal' },
+  } }) + '\n';
+  appendFileSync(file, settings('thread-1') + settings('different') + event() + '\n');
+  assert.ok(reader.read(file, 'thread-1', home));
+  assert.deepEqual(reader.context, { model: 'second', effort: 'minimal', turnId: undefined, position: Buffer.byteLength(prefix + item) });
+  reader.read(file, 'thread-1', home);
+  assert.equal(reader.context, undefined);
 });

@@ -1,0 +1,84 @@
+/* Native Codex controls share the office’s paper and ink palette. */
+.native-options, .native-source, .native-details, .native-review .body { display: grid; gap: 7px; min-width: 0; }
+.native-options { padding: 12px; background: var(--paper-2); border: 1px solid #2b2d422e; border-radius: 12px; }
+.native-source { border-bottom: 1px solid #2b2d422e; padding-bottom: 9px; }
+.native-row { display: flex; gap: 8px; align-items: center; min-width: 0; flex-wrap: wrap; }
+.native-row label, .native-row b { margin: 0; font-size: 13px; white-space: nowrap; font-weight: 800; }
+.native-row input, .native-row select, .native-review select, .native-review input {
+  padding: 7px 9px; border: 2px solid var(--ink); border-radius: 9px; background: #fff; color: var(--ink);
+  font: inherit; font-size: 14px; min-width: 0; width: auto; flex: 1 1 165px; max-width: 100%;
+}
+.modal .native-consent { display: flex; margin: 0; gap: 7px; font-size: 13px; align-items: center; cursor: pointer; }
+.modal .native-consent input { margin: 0; width: 17px; height: 17px; flex: none; accent-color: var(--ink); }
+.native-note, .native-details, .native-row small { color: var(--muted); font-size: 13px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.native-note[role=status]:empty { display: none; }
+.native-danger { color: #971834; background: #ffebed; border-radius: 7px; padding: 6px 8px; }
+.modal.native-history, .modal.native-paused, .modal.native-review, .modal.native-settings { width: min(745px, 100%); }
+.native-history .native-row { margin-bottom: 9px; }
+.native-sessions { display: grid; gap: 7px; margin-top: 9px; }
+.native-session { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; padding: 10px 13px; text-align: left; border-radius: 11px; border: 2px solid var(--ink); color: var(--ink); background: #fff; font: inherit; font-size: 14px; cursor: pointer; }
+.native-session > * { overflow-wrap: anywhere; }
+.native-session small, .native-session code { grid-column: 1 / -1; font-size: 12px; }
+.native-session small { color: var(--muted); }
+.native-state { font-weight: 800; color: #006458; }
+.native-session:disabled { opacity: .68; background: var(--paper-2); cursor: not-allowed; }
+.native-session:disabled .native-state { color: #9e1f39; }
+.native-session:hover:enabled, .native-session:focus-visible { background: #e0fbef; }
+.provider-choice.native-choice .provider-model { flex-basis: 100%; gap: 7px 9px; }
+.provider-choice.native-choice .provider-note, .native-choice .provider-model-hint { line-height: 1.45; font-size: 12px; }
+.native-choice .provider-model input, .native-choice .provider-model select { grid-column: 2; }
+.provider-refresh { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.provider-refresh .btn, .native-row .btn { font-size: 13px; padding: 5px 10px; }
+.native-settings .body { display: grid; gap: 12px; }
+.native-settings .provider-choice { margin: 0; }
+.native-console { flex: none; background: var(--paper); padding: 8px 12px; display: grid; gap: 7px; max-height: 32vh; overflow: auto; }
+.native-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.native-tools .btn { padding: 5px 10px; font-size: 13px; }
+.native-tools .native-note { margin-right: auto; color: var(--ink); }
+.native-console details { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.native-console summary { font-weight: 800; cursor: pointer; }
+.native-console details p { margin: 4px 0; white-space: pre-wrap; }
+.native-chat { background: var(--paper); display: flex; align-items: center; gap: 8px; padding: 10px; border-top: 2px solid var(--ink); }
+.native-chat textarea { flex: 1; resize: vertical; max-height: 22vh; min-width: 0; font-size: 15px; }
+.native-paused pre, .native-review pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.58 ui-monospace, Consolas, monospace; background: #1e1f2e; color: #f5f5fc; padding: 14px; margin: 5px 0; border-radius: 9px; user-select: text; }
+.native-review .body label { display: grid; gap: 4px; }
+.native-review .body label input, .native-review .body label select { width: 100%; }
+.native-review .body { overflow-wrap: anywhere; }
+.native-review footer, .native-settings footer { flex-wrap: wrap; }
+@media (max-width: 550px) {
+  .native-console { padding: 7px 9px; }
+  .native-tools .btn { padding: 5px 8px; }
+  .native-options { padding: 9px; }
+  .native-choice .provider-model { min-width: 0; grid-template-columns: auto minmax(0, 1fr); }
+  .native-choice .provider-note { flex-basis: 100%; }
+  .native-row > input { flex-basis: 100%; }
+  .native-chat { padding: 8px; }
+}
+
+/* Keep actual model and provider values readable inside the queue and issue forms. */
+.queue-add .provider-pick:has(.native-choice) { flex: 1 1 100%; }
+.queue-add .native-choice .provider-model:not(.hidden),
+.modal .provider-pick .native-choice .provider-model:not(.hidden) {
+  display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 6px 10px; align-items: center; min-width: 0; width: 100%;
+}
+.queue-add .native-choice .provider-model select, .queue-add .native-choice .provider-select { max-width: 100%; min-width: 0; width: 100%; }
+.queue-add .native-choice .provider-select { flex: 1 1 65%; }
+.queue-add .native-choice .provider-model-hint { grid-column: 1 / -1; }
+.modal.gh-window.issue footer:has(.native-options:not(.hidden)) { overflow-y: auto; max-height: 52vh; }
+.modal.gh-window.issue footer .provider-pick:has(.native-choice) { width: 100%; }
+:lang(zh-TW) .modal.term.uploading:not(.dropping) .term-host::after { content: '📎 正在將檔案放入終端機…'; }
+
+.native-quota:not(.hidden) { display: grid; gap: 6px; justify-items: start; }
+.native-quota .btn { padding: 5px 9px; font-size: 13px; }
+.native-quota .native-note:not(:empty) { padding: 8px 10px; border-left: 3px solid #007264; background: #e3f5ee; color: var(--ink); }
+
+/* Keep unrelated office notifications off a native approval or an unsent prompt. */
+body:has(.native-review, .native-paused) #toasts { visibility: hidden; }
+.native-facts { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 5px 12px; margin: 3px 0 6px; padding: 10px 12px; background: var(--paper-2); border-radius: 9px; font-size: 14px; }
+.native-facts dt { font-weight: 800; }
+.native-facts dd { margin: 0; min-width: 0; }
+.native-facts code { display: block; font: 13px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+@media (max-width: 540px) {
+  .native-facts { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .native-facts dd:not(:last-child) { margin-bottom: 6px; }
+}

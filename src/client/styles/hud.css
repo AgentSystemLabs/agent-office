@@ -60,6 +60,7 @@
 .workers h3 .cost { margin-left: auto; font-size: 12px; text-transform: none; letter-spacing: 0; }
 .workers .cost { font-size: 11px; font-weight: 800; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workers .name .cost { display: block; white-space: normal; overflow-wrap: anywhere; }
+.workers .name .profile-responsibilities { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Spend: today, the budget and all time. Its panel only shows once there's something to say. */
 .side .spend { flex: none; }
 .spend:has(> .usage.hidden) { display: none; }
@@ -260,3 +261,13 @@ body.telescope-active #hud { visibility: hidden; }
 /* The arcade cabinet in the lounge (features/cabinet/ui.ts) plays on the keyboard, and says so over the game when a worker of yours needs input. */
 .arcade.cabinet canvas { cursor: default; }
 .cabinet-call { position: absolute; bottom: calc(100% + 10px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; padding: 6px 6px 6px 14px; background: var(--warn); border: 3px solid var(--ink); border-radius: 14px; box-shadow: 0 4px 0 var(--ink); font-weight: 900; font-size: 15px; animation: pop .18s ease-out; }
+.language-switch { margin-left: auto; min-width: 48px; }
+
+/* Keep the active model, effort and effective policy visible even in the compact sidebar. */
+.workers li.native-row-card { flex-wrap: wrap; row-gap: 3px; padding-block: 7px; }
+.workers li.native-row-card + li { border-top: 1px solid #30334824; }
+.workers .desk-details { flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.workers .desk-model { font: 700 13px/1.4 var(--font); }
+.workers .desk-policy { color: #10565c; }
+.workers .desk-pending { color: #924400; }
+.workers .desk-details .sub { font-size: 12px; }

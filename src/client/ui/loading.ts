@@ -1,4 +1,13 @@
 import type { ModelsProgress } from '../world/models';
+import { zh } from './language';
+
+const loadingLabels: Record<string, string> = {
+  'Loading the office': '正在載入辦公室',
+  'Unpacking the office': '正在準備場景',
+  'Opening the doors': '正在開門',
+  'Knocking on the door': '正在連線至辦公室',
+  'Fetching the dog': '正在迎接辦公室小狗',
+};
 
 /**
  * The loading screen: the card in index.html, up from the page's first paint while the code downloads,
@@ -99,7 +108,8 @@ export function loadingScreen(watchModels: (fn: (p: ModelsProgress) => void) => 
     // Files still coming in before the office is built, then whichever step is next.
     const unpacking = !given && files.done < files.asked;
     const say = (unpacking ? 'Unpacking the office' : steps.find((s) => !s.settled)?.step.say) ?? 'Opening the doors';
-    if (line && line.textContent !== say) line.textContent = say;
+    const label = zh() ? loadingLabels[say] ?? say : say;
+    if (line && line.textContent !== label) line.textContent = label;
   };
   const gate = new Gate((why) => {
     if (why === 'cap') {

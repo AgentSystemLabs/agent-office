@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import { BARK_EVERY_S, BARK_FOR_S, DOG_COATS, dogAt, dogBreed, legSeconds, type DogAct, type DogBreed, type DogState } from '../../../shared/dog';
 import type { Theme } from '../../../shared/protocol';
@@ -6,7 +7,6 @@ import { dogAntlers, dogBatWings, dogRedNose, dogScarf, dogWitchHat } from '../.
 import { loadModel, type Model } from '../../world/models';
 import type { Interactable } from '../../world/types';
 import { disposeSprite, textSprite, toon, toonUnique } from '../../world/toon';
-
 export interface DogSounds {
   bark(x: number, z: number, times: number): void;
   /** A happy little yip, when someone pets it. */
@@ -256,19 +256,19 @@ export class Dog {
     const s = this.state;
     if (!s) return '';
     const moving = performance.now() < this.arriveAt;
-    const w = s.workerId ? (workerName(s.workerId) ?? 'a worker') : 'a worker';
-    if (s.following) return `following ${personName(s.following) ?? 'someone'}`;
+    const w = s.workerId ? (workerName(s.workerId) ?? localText('a worker')) : localText('a worker');
+    if (s.following) return localText`following ${personName(s.following) ?? localText('someone')}`;
     switch (s.act) {
       case 'bark':
-        return moving ? `running to ${w}, who needs input` : `barking at ${w}: needs input`;
+        return moving ? localText`running to ${w}, who needs input` : localText`barking at ${w}: needs input`;
       case 'nap':
-        return moving ? 'off for a nap' : `napping under ${w}'s desk`;
+        return moving ? localText('off for a nap') : localText`napping under ${w}'s desk`;
       case 'wag':
-        return s.petBy ? `wagging at ${s.petBy}` : 'wagging';
+        return s.petBy ? localText`wagging at ${s.petBy}` : 'wagging';
       case 'lie':
-        return moving ? 'trotting to the lounge' : 'lounging';
+        return moving ? localText('trotting to the lounge') : 'lounging';
       case 'sniff':
-        return moving ? 'trotting about' : 'sniffing around';
+        return moving ? localText('trotting about') : localText('sniffing around');
       case 'sit':
         return 'sitting';
       default:
@@ -305,7 +305,7 @@ export class Dog {
       if (!this.hushed(s.workerId)) {
         this.sounds.bark(at.x, at.z, this.barks === 0 ? 3 : 2);
         this.woofT = 0;
-        this.say('woof', this.barks === 0 ? 'Woof! Woof! Woof!' : 'Woof! Woof!', 1.4);
+        this.say('woof', this.barks === 0 ? localText('Woof! Woof! Woof!') : localText('Woof! Woof!'), 1.4);
       }
       this.barks++;
       this.nextBark = this.arriveAt + this.barks * BARK_EVERY_S * 1000;
@@ -331,7 +331,7 @@ export class Dog {
       })
       // A file that didn't load, or isn't the model the code knows (a part missing): no dog but its name tag.
       .catch((err: unknown) => {
-        console.error(`The office dog's model (${breed}) didn't load`, err);
+        console.error(localText`The office dog's model (${breed}) didn't load`, err);
         return false;
       });
     // On or not coming, unless another breed was asked for meanwhile: then it's that one's turn.
@@ -366,7 +366,7 @@ export class Dog {
     });
     const part = (name: string) => {
       const o = model.getObjectByName(name);
-      if (!o) throw new Error(`dog-${breed}.glb has no ${name}`);
+      if (!o) throw new Error(localText`dog-${breed}.glb has no ${name}`);
       return o;
     };
     // Everything here reads the model at rest, before any clip has posed it.

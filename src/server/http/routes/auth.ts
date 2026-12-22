@@ -1,3 +1,4 @@
+import { nativeEnabled } from '../../native/rpc.js';
 // Signing in and out: the office password, an account's own, an invite link, a claim link, and a
 // sign-in link printed in the office's terminal.
 import type http from 'node:http';
@@ -36,6 +37,7 @@ export async function login(ctx: Ctx, req: http.IncomingMessage, res: http.Serve
   if (name) {
     const account = await accounts.check(name, password);
     if (!account) return send(res, 401, { error: 'Wrong name or password' });
+    if (nativeEnabled() && account.role !== 'admin') return send(res, 403, { error: 'Only office administrators can use native sessions' });
     auth.recordSuccess(guess.ip);
     return send(res, 200, { ok: true }, signedIn(ctx, req, account.id));
   }
@@ -60,6 +62,7 @@ async function join(ctx: Ctx, req: http.IncomingMessage, res: http.ServerRespons
   const token = str(guess.body.token, 128);
   const invite = accounts.findInvite(token);
   if (!invite) return send(res, 410, { error: 'This invite link has expired or was already used. Ask whoever sent it for a new one.' });
+  if (nativeEnabled() && invite.role !== 'admin') return send(res, 403, { error: 'Only office administrators can use native sessions' });
   auth.recordSuccess(guess.ip);
   if (guess.body.peek === true) return send(res, 200, { name: invite.name, role: invite.role, by: invite.createdBy, project: ctx.officeName });
   const r = await accounts.join(token, str(guess.body.name, 64), str(guess.body.password, 1024));

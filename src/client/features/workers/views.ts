@@ -1,3 +1,5 @@
+import { workerLabel } from '../../../shared/worker-profile';
+import { ui as localText } from '../../ui/language';
 /**
  * The workers as you see them: at their desks with their laptops (or up and about in the castle),
  * walking in to a meeting, packing up when they're sent home (or marched down to the dungeon), how
@@ -7,7 +9,8 @@
 import * as THREE from 'three';
 import { FLOOR, WING, beanbagsOut, deskBuilt, vacantSeats, wingMinZ, wingRowZ } from '../../../shared/layout';
 import { OFFICE_PLAN } from '../../../shared/maps';
-import { MEETING_PATTERNS } from '../../../shared/meetings';
+import { MEETING_PATTERNS, doing, roleLabel } from '../../ui/meeting-labels';
+import { notice as meetingNotice } from '../../ui/notices';
 import type { WorkerInfo, WorkerTask } from '../../../shared/protocol';
 import { workerPr } from '../../../shared/status';
 import type { Ctx } from '../../core/context';
@@ -17,7 +20,7 @@ import { aside, hintTitle, key, onE } from '../../core/hint';
 import { noOutline } from '../../core/outline';
 import type { Parts } from '../../core/parts';
 import { waitingInOrder } from '../../nextup';
-import { waitingOnSomeone } from '../../notify';
+import { shouldNotify, waitingOnSomeone } from '../../notify';
 import { renderTitle } from '../../shared/title';
 import { store } from '../../state';
 import { $ } from '../../ui/dom';
@@ -44,6 +47,7 @@ export interface WorkerView {
   model: Worker;
   laptop: Laptop;
   deskId: string;
+  badge: string;
   status: string;
   acked: boolean;
 }
@@ -119,10 +123,11 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
       let v = workerViews.get(w.id);
       const desk = world.desks.get(w.deskId);
       if (!desk) continue;
+      const badge = workerLabel(w);
       if (!v) {
         departures.vacate(w.deskId);
         sendoffs.vacate(w.deskId);
-        const model = new Worker(w.name, w.color);
+        const model = new Worker(badge, w.color);
         model.setCostume(store.theme.active);
         model.setOutfit(plan().agents.outfit === 'peasant' ? 'peasant' : null);
         model.setAge(ageOf(w));
@@ -139,12 +144,15 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         desk.laptopAnchor.add(laptop.root);
         noOutline(desk.group);
         desk.chair.rotation.y = 0;
-        v = { model, laptop, deskId: w.deskId, status: '', acked: true };
+        v = { model, laptop, badge, deskId: w.deskId, status: '', acked: true };
         workerViews.set(w.id, v);
+      } else if (v.badge !== badge) {
+        v.badge = badge;
+        v.model.setName(badge);
       }
       if (v.status !== w.status || v.acked !== w.acked) {
         // It just finished or started waiting on you (not already so when this page first saw it): ding (one that needs you has an alarm of its own, see features/needsyou), and notify if you're away.
-        if (waitingOnSomeone(w) && v.status !== '' && w.status !== v.status) {
+        if (shouldNotify(w, v.status)) {
           if (w.status === 'done') sound.ding('done');
           parts.notifier.alert(w);
           // Playing at the arcade: one of yours stops the game.
@@ -168,8 +176,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
       const deskDef = plan().byId.get(w.deskId);
       // Keys clack while it types, not while it reads, watches its tests or browses.
       if (deskDef) sound.setTyping(w.id, deskDef.x, deskDef.z, w.status === 'working' && (!w.action || w.action === 'edit'));
-      const again = w.kind === 'shell' ? 'restart' : 'resume';
-      v.laptop.setPlaceholder(w.lost ? `🌿 ${w.name}'s worktree was deleted — press E to fix it` : w.status === 'offline' ? `💤 ${w.name} is asleep — press R to ${again}` : w.status === 'exited' ? `${w.name} exited` : 'booting…');
+      const again = w.kind === 'shell' ? localText('restart') : localText('resume');
+      v.laptop.setPlaceholder(w.lost ? localText`🌿 ${workerLabel(w)}'s worktree was deleted — press E to fix it` : w.status === 'offline' ? localText`💤 ${workerLabel(w)} is asleep — press R to ${again}` : w.status === 'exited' ? localText`${workerLabel(w)} exited` : localText('booting…'));
     }
     for (const [id, v] of workerViews) {
       if (store.workers.has(id)) continue;
@@ -194,7 +202,7 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     arrangeSeats();
     // Whoever's waiting on someone lines up for the throne, the one who's waited longest first.
     court?.line(waitingInOrder(store.workers.values()).filter(inCourt).map((w) => w.id));
-    renderWorkers((id) => parts.waiting.openWorkerTerminal(id));
+    renderWorkers((id) => parts.waiting.openWorkerTerminal(id), net);
     parts.waiting.renderWaiting();
     parts.notifier.sync(store.workers);
     renderTitle();
@@ -262,12 +270,12 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     if (!w.meeting || !m || m.id !== w.meeting) return undefined;
     const i = m.seats.findIndex((s) => s.workerId === w.id);
     if (i < 0) return undefined;
-    const role = m.seats[i].role;
+    const role = roleLabel(m.pattern,m.seats[i],i);
     const p = MEETING_PATTERNS[m.pattern];
-    if (m.status !== 'running') return { name: `${role} · ${p.icon} ${p.label}`, summary: m.status === 'done' ? `✅ The meeting wrote ${m.output}` : `⛔ Stopped: ${m.reason ?? 'stopped'}` };
+    if (m.status !== 'running') return { name: `${role} · ${p.icon} ${p.label}`, summary: m.status === 'done' ? localText`✅ The meeting wrote ${m.output}` : localText`⛔ Stopped: ${m.reason ? meetingNotice(m.reason) : localText('stopped')}` };
     const t = m.turns.find((x) => x.seat === i);
-    if (!t || t.state === 'done') return { name: `👂 ${role} · round ${m.round} of ${m.rounds}`, summary: t ? 'Part written: listening' : 'Listening' };
-    return { name: `💬 ${role} · round ${m.round} of ${m.rounds}`, summary: t.state === 'working' ? t.doing : `${t.doing} (up next)` };
+    if (!t || t.state === 'done') return { name: localText`👂 ${role} · round ${m.round} of ${m.rounds}`, summary: t ? localText('Part written: listening') : localText('Listening') };
+    return { name: localText`💬 ${role} · round ${m.round} of ${m.rounds}`, summary: t.state === 'working' ? doing(t.doing) : localText`${doing(t.doing)} (up next)` };
   }
 
   /**
@@ -353,8 +361,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     reach: 8,
     hint: () => {
       const level = store.floorPlan.wing;
-      if (level >= WING.rows) return { k: 'full', parts: [hintTitle('🏢 Back office'), aside('built all the way out'), key('E', 'Wall a row up')] };
-      return { k: String(level), parts: [hintTitle(level ? '🚧 Room to grow' : '🚧 Room to grow through the wall'), aside(level ? `${level} of ${WING.rows} rows built` : 'the office can get bigger here'), key('E', level ? 'Another row: 2 more desks' : 'Knock through: 2 more desks')] };
+      if (level >= WING.rows) return { k: 'full', parts: [hintTitle(localText('🏢 Back office')), aside(localText('built all the way out')), key('E', localText('Wall a row up'))] };
+      return { k: String(level), parts: [hintTitle(level ? localText('🚧 Room to grow') : localText('🚧 Room to grow through the wall')), aside(level ? localText`${level} of ${WING.rows} rows built` : localText('the office can get bigger here')), key('E', level ? localText('Another row: 2 more desks') : localText('Knock through: 2 more desks'))] };
     },
     use: onE(() => openExpand(net)),
   });

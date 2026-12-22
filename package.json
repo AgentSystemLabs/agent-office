@@ -14,7 +14,8 @@
     "dist"
   ],
   "scripts": {
-    "test": "node --import tsx --import=#tests/css --test tests/*.test.ts",
+    "test": "node tests/support/run-tests.mjs",
+    "test:browser": "node --import tsx --test --test-force-exit tests/support/check-office.ts",
     "dev": "concurrently -k \"vite\" \"tsx watch src/server/cli.ts --port 4600 --password dev --no-open\"",
     "build": "npm run build:client && npm run build:server",
     "build:client": "vite build",

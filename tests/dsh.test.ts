@@ -4,8 +4,10 @@
 // same way the shipped `dsh --profile acp` does (see docs/dsh-acp-integration.md).
 
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { fixtureCommand, removeFixtureAfterSuite } from './support/fixture-command.js';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -184,6 +186,7 @@ type Fixture = {
   log: string;
   sessions: string;
   answers: string;
+  disposers: (() => void)[];
   close(): void;
 };
 
@@ -191,28 +194,30 @@ type Fixture = {
 function fixture(): Fixture {
   // realpath: on macOS the temp dir is /var -> /private/var, and the agent reports its real cwd.
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'agent-office-dsh-')));
+  removeFixtureAfterSuite(root);
   const data = path.join(root, '.agent-office');
   const agent = path.join(root, 'fake-acp-agent.mjs');
-  const dsh = path.join(root, 'dsh');
+
   const log = path.join(root, 'invocations.jsonl');
   const sessions = path.join(root, 'sessions.txt');
   const answers = path.join(root, 'answers.jsonl');
   mkdirSync(data, { recursive: true });
   writeFileSync(agent, fakeAgent);
-  writeFileSync(dsh, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(agent)} "$@"\n`, { mode: 0o700 });
-  chmodSync(dsh, 0o700);
+  const dsh = fixtureCommand(path.join(root, 'dsh'), 'import(' + JSON.stringify(pathToFileURL(agent).href) + ')');
   writeFileSync(log, '');
   writeFileSync(answers, '');
+  const disposers: (() => void)[] = [];
   return {
     root,
     data,
     agent,
+    disposers,
     dsh,
     log,
     sessions,
     answers,
     close() {
-      rmSync(root, { recursive: true, force: true });
+      for (const dispose of disposers) dispose();
     },
   };
 }
@@ -269,6 +274,7 @@ function startSession(f: Fixture, launch: Partial<DshLaunch> = {}, env: Record<s
     },
     events,
   );
+  f.disposers.push(() => session.close());
   session.start();
   return { session, state };
 }
@@ -490,7 +496,7 @@ test('the patch keeps the floor DSH sessions under the office, and argv puts the
   const patch = writeDshPatch(f.data);
   const body = readFileSync(patch, 'utf8');
   assert.match(body, /session-persistence-jsonl/);
-  assert.ok(body.includes(dshSessionsRoot(f.data)));
+  assert.ok(body.includes(JSON.stringify(dshSessionsRoot(f.data)).slice(1, -1)));
   assert.deepEqual(dshArgs({ profile: 'acp', patches: [patch], extra: ['--model', 'x'] }), ['--model', 'x', '--profile', 'acp', '--patch', patch]);
   assert.deepEqual(dshArgs({ profile: 'acp' }), ['--profile', 'acp']);
 });
@@ -819,7 +825,7 @@ test('the office hires a DSH worker over ACP, and its desk shows the work', asyn
 
   // The patch keeps this floor's sessions in the office's own directory.
   const patch = readFileSync(path.join(f.data, 'dsh-patch.yml'), 'utf8');
-  assert.ok(patch.includes(dshSessionsRoot(f.data)));
+  assert.ok(patch.includes(JSON.stringify(dshSessionsRoot(f.data)).slice(1, -1)));
 
   // Answering the permission from the terminal finishes the turn at the desk.
   mgr.write(id, '1\r', 'tester');

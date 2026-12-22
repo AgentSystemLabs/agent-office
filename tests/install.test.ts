@@ -21,7 +21,9 @@ if [ ! -f package-lock.json ]; then
 fi
 `;
 
-test('install.sh installs a release whose lockfile is npm-shrinkwrap.json with an npm that reads only package-lock.json (#278)', (t) => {
+test('install.sh installs a release whose lockfile is npm-shrinkwrap.json with an npm that reads only package-lock.json (#278)', {
+  skip: process.platform === 'win32' && 'install.sh supports Unix; Windows uses install.ps1',
+}, (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'agent-office-install-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 

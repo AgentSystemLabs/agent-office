@@ -4,9 +4,14 @@
 //
 // Browser-safe: no node imports, the hire dialog reads this too.
 
-export const AGENT_PROVIDERS = ['claude', 'opencode', 'codex', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
+export const AGENT_PROVIDERS = ['claude', 'opencode', 'codex', 'codex-plus', 'codex-fly', 'grok', 'muse', 'dsh', 'pi', 'cursor', 'custom'] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
+export type CodexEnvironment = 'codex-plus' | 'codex-fly';
+
+export function isCodexEnvironment(provider: unknown): provider is CodexEnvironment {
+  return provider === 'codex-plus' || provider === 'codex-fly';
+}
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
   return (AGENT_PROVIDERS as readonly unknown[]).includes(value);
@@ -47,10 +52,11 @@ export function claudeModelName(id: string): string | undefined {
 }
 
 /** Claude Code's `--effort` levels, from fastest/cheapest to most thorough. */
-export type AgentEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export const AGENT_EFFORTS: readonly AgentEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+export type AgentEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+export const AGENT_EFFORTS: readonly AgentEffort[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+export const CODEX_EFFORTS: readonly AgentEffort[] = ['none', 'minimal', ...AGENT_EFFORTS, 'persistent'];
 export function isAgentEffort(value: unknown): value is AgentEffort {
-  return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh' || value === 'max';
+  return (CODEX_EFFORTS as readonly unknown[]).includes(value);
 }
 
 export const OPEN_CODE_MODEL_MAX = 256;
@@ -125,6 +131,11 @@ export function isValidDshModel(value: unknown): value is string {
 /** One model a provider offers, for the hire dialog: a fixed one, or one its own CLI lists (see server/models.ts). */
 export interface ModelOption {
   id: string;
+  /** Local suggestions, never proof of support by a particular account or endpoint. */
+  source?: 'configured' | 'cli' | 'cache' | 'native' | 'observed';
+  /** This exact model and effort finished a turn in the native service. */
+  completed?: AgentEffort[];
+  isDefault?: boolean;
   /** What it's called, when that's more than its id ("GPT-5.5", "Opus 5.5"). */
   name?: string;
   /** The reasoning efforts it takes, when its catalogue says: every one, when it doesn't. */
@@ -183,6 +194,29 @@ export interface ProviderMeta {
   };
 }
 
+const CODEX_META: ProviderMeta = {
+  label: 'Codex',
+  name: 'Codex',
+  bin: 'codex',
+  validModel: isValidCodexModel,
+  invalidModel: 'Invalid Codex model (expected a model id such as gpt-5.5, without whitespace)',
+  models: {
+    pick: 'list',
+    catalog: true,
+    unset: 'Default (Codex settings)',
+    max: CODEX_MODEL_MAX,
+    hint: 'Optional model and effort for this worker.',
+    invalid: 'Use a Codex model id without whitespace (up to 128 characters).',
+  },
+  takesEffort: true,
+  usage: {
+    reports: true,
+    noCost: true,
+    waiting: 'waiting for first report',
+    note: 'Review Office hooks in /hooks to enable tracking. Codex reports root-session tokens; subagents are excluded and cost is unavailable.',
+  },
+};
+
 export const PROVIDER_META: Record<AgentProvider, ProviderMeta> = {
   claude: {
     label: 'Claude Code',
@@ -216,27 +250,14 @@ export const PROVIDER_META: Record<AgentProvider, ProviderMeta> = {
     takesEffort: true,
     usage: { reports: true, waiting: 'waiting for metrics', note: 'OpenCode reports model/provider estimates; they are not billing, and arrive after the first report.' },
   },
-  codex: {
-    label: 'Codex',
-    name: 'Codex',
-    bin: 'codex',
-    validModel: isValidCodexModel,
-    invalidModel: 'Invalid Codex model (expected a model id such as gpt-5.5, without whitespace)',
-    models: {
-      pick: 'list',
-      catalog: true,
-      unset: 'Default (Codex settings)',
-      max: CODEX_MODEL_MAX,
-      hint: 'Optional model and effort for this worker.',
-      invalid: 'Use a Codex model id without whitespace (up to 128 characters).',
-    },
-    takesEffort: true,
-    usage: {
-      reports: true,
-      noCost: true,
-      waiting: 'waiting for first report',
-      note: 'Review Office hooks in /hooks to enable tracking. Codex reports root-session tokens; subagents are excluded and cost is unavailable.',
-    },
+  codex: CODEX_META,
+  'codex-plus': {
+    ...CODEX_META, label: 'Codex 官方 Plus', name: 'Codex 官方 Plus',
+    models: { ...CODEX_META.models!, pick: 'typed', hint: 'Enter a Plus model ID or leave it blank to use the default.' },
+  },
+  'codex-fly': {
+    ...CODEX_META, label: 'Codex 飛魚 API', name: 'Codex 飛魚 API',
+    models: { ...CODEX_META.models!, pick: 'typed', hint: 'Enter a Feiyu model ID or leave it blank to use the default.' },
   },
   grok: {
     label: 'Grok',
@@ -350,7 +371,8 @@ export function savedModel(provider: unknown, model: unknown): string | undefine
 
 /** A saved reasoning effort, when `provider` takes one. */
 export function savedEffort(provider: unknown, effort: unknown): AgentEffort | undefined {
-  return takesEffort(provider) && isAgentEffort(effort) ? effort : undefined;
+  if (!takesEffort(provider) || !isAgentEffort(effort)) return;
+  return provider === 'codex' || isCodexEnvironment(provider) || AGENT_EFFORTS.includes(effort) ? effort : undefined;
 }
 
 /** "a, b or c": the names of the providers that `has` holds for, in the table's order. */

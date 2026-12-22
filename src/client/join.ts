@@ -1,4 +1,4 @@
-export {}; // a module, so its names don't clash with the other pages' scripts
+import { accessText } from './ui/access-language';
 
 // An invite link, /join#<token>: make your own account, then walk in. The token rides in the
 // fragment, so it never reaches a server log or a Referer header.
@@ -12,9 +12,9 @@ const submit = $<HTMLButtonElement>('submit');
 const error = $('error');
 
 function fail(msg: string) {
-  $('sub').textContent = '';
+  accessText($('sub'), '');
   form.hidden = true;
-  error.textContent = msg;
+  accessText(error, msg);
   $('login').hidden = false;
 }
 
@@ -29,20 +29,25 @@ async function peek() {
     const r = await post({ peek: true });
     if (!r.ok) return fail(r.body.error ?? 'This invite link does not work.');
     const { name: invited, role, by, project } = r.body as { name?: string; role: string; by: string; project: string };
-    $('title').textContent = `Join the ${project} office`;
+    accessText($('title'), `Join the ${project} office`, `加入 ${project} 辦公室`);
     const sub = $('sub');
-    sub.replaceChildren(`${by} invited you${role === 'admin' ? ' as an ' : '. '}`);
+    const invite = document.createTextNode('');
+    sub.replaceChildren(invite);
+    accessText(invite, `${by} invited you${role === 'admin' ? ' as an ' : '. '}`, `${by} 邀請您加入${role === 'admin' ? '並擔任' : '。'}`);
     if (role === 'admin') {
       const pill = document.createElement('span');
       pill.className = 'role';
-      pill.textContent = 'admin';
-      sub.append(pill, '.');
+      accessText(pill, 'admin', '管理員');
+      sub.append(pill);
     }
-    sub.append(' Make your own account to come in.');
+    const make = document.createTextNode('');
+    sub.append(make);
+    accessText(make, (role === 'admin' ? '.' : '') + ' Make your own account to come in.', (role === 'admin' ? '。' : '') + '請建立個人帳號。');
     if (invited) {
       name.value = invited;
       name.readOnly = true;
-      name.title = 'The name you were invited under';
+      name.setAttribute('title', '');
+      accessText(name.getAttributeNode('title')!, 'The name you were invited under', '邀請信指定的姓名');
     }
     form.hidden = false;
     (invited ? password : name).focus();
@@ -53,9 +58,9 @@ async function peek() {
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  error.textContent = '';
+  accessText(error, '');
   if (password.value !== again.value) {
-    error.textContent = "Those passwords don't match";
+    accessText(error, "Those passwords don't match");
     again.select();
     return;
   }
@@ -63,7 +68,7 @@ form.addEventListener('submit', async (e) => {
   try {
     const r = await post({ name: name.value.trim(), password: password.value });
     if (!r.ok) {
-      error.textContent = r.body.error ?? 'Could not make your account';
+      accessText(error, r.body.error ?? 'Could not make your account');
       return;
     }
     try {
@@ -73,7 +78,7 @@ form.addEventListener('submit', async (e) => {
     }
     location.replace('/');
   } catch {
-    error.textContent = 'Server unreachable';
+    accessText(error, 'Server unreachable');
   } finally {
     submit.disabled = false;
   }

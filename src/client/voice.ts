@@ -1,3 +1,4 @@
+import { ui as localText } from './ui/language';
 import type { Net } from './net';
 import { store } from './state';
 
@@ -89,11 +90,11 @@ export class Voice {
   }
 
   private async join(muted: boolean): Promise<string | null> {
-    if (!window.isSecureContext) return 'Voice needs HTTPS (or localhost). Ask whoever runs the office to enable TLS.';
+    if (!window.isSecureContext) return localText('Voice needs HTTPS (or localhost). Ask whoever runs the office to enable TLS.');
     try {
       this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (err) {
-      return `Microphone unavailable: ${(err as Error).message}`;
+      return localText`Microphone unavailable: ${(err as Error).message}`;
     }
     this.muted = muted;
     this.talking = false;
@@ -157,11 +158,11 @@ export class Voice {
 
   async startShare(): Promise<string | null> {
     if (this.screen) return null;
-    if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) return 'Screen sharing needs HTTPS (or localhost).';
+    if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) return localText('Screen sharing needs HTTPS (or localhost).');
     try {
       this.screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
     } catch (err) {
-      return (err as Error).name === 'NotAllowedError' ? null : `Could not share: ${(err as Error).message}`;
+      return (err as Error).name === 'NotAllowedError' ? null : localText`Could not share: ${(err as Error).message}`;
     }
     const track = this.screen.getVideoTracks()[0];
     track.contentHint = 'detail';
@@ -226,7 +227,7 @@ export class Voice {
         }
       }
     } catch (err) {
-      console.warn('rtc signal failed', err);
+      console.warn(localText('rtc signal failed'), err);
     }
   }
 
@@ -258,7 +259,7 @@ export class Voice {
         await pc.setLocalDescription();
         this.signal(id, { description: pc.localDescription!.toJSON() });
       } catch (err) {
-        console.warn('rtc negotiation failed', err);
+        console.warn(localText('rtc negotiation failed'), err);
       } finally {
         c.makingOffer = false;
       }

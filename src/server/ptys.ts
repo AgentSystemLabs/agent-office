@@ -5,7 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as pty from '@lydell/node-pty';
+import * as pty from './local-pty.js';
 
 /**
  * Workers' terminals live in a small host process of their own (ptyhost.ts), not in the office.

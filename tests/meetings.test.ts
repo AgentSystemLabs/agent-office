@@ -98,7 +98,7 @@ function fixture(opts: { git?: boolean; rewritten?: Partial<Record<PromptId, str
     }
   };
   const start = (req: Partial<MeetingRequest>) => room.start({ pattern: 'debate', prompt: 'Which cache should we use?', roles: [], ...req } as MeetingRequest, 'Ada');
-  return { dir, room, workers, prompts, typed, toasts, reviews, take, settle, start, cwd, kill: (id: string) => manager.kill(id), close() { room.shutdown(); rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, room, workers, prompts, typed, toasts, reviews, take, settle, start, cwd, manager, kill: (id: string) => manager.kill(id), close() { room.shutdown(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('a debate runs its rounds and ends when the chair writes the decision', (t) => {
@@ -337,4 +337,22 @@ test('a pattern with a set number of rounds says so, and names them; a range is 
   const f = fixture(); t.after(() => f.close());
   assert.equal(f.start({ pattern: 'lead', rounds: 5 }), undefined);
   assert.equal(f.room.state().current!.rounds, 3);
+});
+
+test('a meeting stays available when native worker removal cannot be persisted', async t => {
+  const f = fixture(); t.after(() => f.close());
+  assert.equal(f.start({}), undefined);
+  assert.equal(f.room.stop('Ada'), undefined);
+  const kill = f.manager.kill;
+  f.manager.kill = async () => ({error:'disk'});
+  assert.match(f.room.clear('Ada') ?? '', /save worker progress/);
+  assert.equal(f.room.state().current?.cleared, false);
+  assert.match(f.start({}) ?? '', /save worker progress/);
+  assert.equal(f.toasts.some(t => t.includes('cleared the meeting room')), false);
+  assert.equal(f.workers.length, 3);
+  await new Promise(resolve => setImmediate(resolve));
+  f.manager.kill = kill;
+  assert.equal(f.room.clear('Ada'), undefined);
+  assert.equal(f.workers.length, 0);
+  assert.equal(f.room.state().current, null);
 });

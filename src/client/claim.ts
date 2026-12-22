@@ -1,3 +1,4 @@
+import { accessText } from './ui/access-language';
 // One-time password reveal: /claim?t=<token>. The server forgets the plaintext as soon as it answers.
 const $ = (id: string) => document.getElementById(id)!;
 const token = new URLSearchParams(location.search).get('t') ?? '';
@@ -5,8 +6,8 @@ const token = new URLSearchParams(location.search).get('t') ?? '';
 history.replaceState(null, '', '/claim');
 
 function fail(msg: string) {
-  $('sub').textContent = '';
-  $('error').textContent = msg;
+  accessText($('sub'), '');
+  accessText($('error'), msg);
   $('login').hidden = false;
 }
 
@@ -16,7 +17,7 @@ async function claim() {
     const res = await fetch('/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return fail(body.error ?? 'Could not unlock the office.');
-    $('sub').textContent = 'One last thing before you walk in:';
+    accessText($('sub'), 'One last thing before you walk in:');
     $('pw').textContent = body.password;
     $('reveal').hidden = false;
   } catch {
@@ -27,7 +28,7 @@ async function claim() {
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('pw').textContent ?? '');
-    $('copy').textContent = 'Copied ✓';
+    accessText($('copy'), 'Copied ✓');
   } catch {
     getSelection()?.selectAllChildren($('pw'));
   }

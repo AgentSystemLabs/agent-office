@@ -1,3 +1,18 @@
+# Agent Office 雙 Codex 本機版
+
+此版本為 Windows 本機工作環境保留原有辦公室，支援官方 Plus 與飛魚 API。預設使用繁體中文。請直接雙擊程式目錄中的 `Start-AgentOffice.cmd`，再從瀏覽器選擇 2D 或 3D。下方英文為保留的上游專案文件。使用本機雙供應商時，請以[繁體中文操作說明](docs/dual-codex.md)為準。
+
+- 初次雇用建議選「唯讀」，核對供應商、工作目錄及權限後，再按工作需求調整。接續時「沿用原生 Codex 設定」會核對目前供應商及目錄的預設，避免沿用舊會話殘留的臨時授權。完整存取每次都需要您親自確認。
+- 選擇「接續歷史會話」時，先在原程式完成或取消工作並關閉會話。留空工作指示可只匯入。若要交給終端機，請先在員工視窗按「交還會話」，再使用 `Codex-Tools.cmd`。
+- 雇用時可輸入員工姓名、職稱、專長與工作職責，支援繁體中文及日文。之後可從 2D 清單或員工終端機的「姓名與職務」按鈕修改。改名會沿用原員工 ID，不會重啟、解雇或中斷工作，也不會變更會話、模型或權限。同樓層姓名需保持唯一。
+- 員工名牌、終端機、清單、通知和對話標籤會隨修改更新。同樓層的 AI 員工可透過 `agent_office_team` 名錄依最新姓名或 ID 聯絡同事和分派工作，職務資料只提供背景，不授予額外權限。
+- 供應商清單與實際回覆分開標示。員工使用原生回合狀態，無須信任辦公室 Hooks。請勿把金鑰、密碼或一次性登入連結貼給任何員工。
+- 本機版僅接受本機管理員。請勿以公開網址、遠端轉送或上游部署腳本開放個人會話。
+
+開發驗收請依序執行 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run build` 和 `npm.cmd run test:browser`。瀏覽器驗收使用本機假供應商，不會呼叫真實模型，並將截圖寫入 `dist`。
+
+---
+
 > [!WARNING]
 > **Work in progress.** Agent Office is built for one person's workflow — mine — and it changes fast as I iterate on it.
 > Expect breaking changes between releases: keys that move, screens that get redrawn, features that come and go

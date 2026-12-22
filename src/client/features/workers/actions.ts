@@ -1,3 +1,8 @@
+import { workerLabel, type WorkerProfile } from '../../../shared/worker-profile';
+import { sendWorker } from '../../ui/native/prompt-check';
+import { activityText, placeLabel } from '../../ui/work-labels';
+import { ui as localText } from '../../ui/language';
+import type { CodexChoice } from '../../../shared/codex-office';
 /**
  * What you do with workers: hire one at a desk (with a task, or a shell), prompt it, wake it, send it
  * home, fix a worktree deleted outside the office, open its pull requests; ask a board agent; stand
@@ -23,7 +28,7 @@ import { STATUS_LABEL, clip, closeAllModals, h, toast } from '../../ui/dom';
 import { openDeskLabel } from '../../ui/floorplan';
 import type { MeetingPreset } from '../../ui/meeting';
 import { confirmDialog, lostWorktreeDialog, openPrompt, routeWorktreeMessage, sendHomeDialog } from '../../ui/prompt';
-import { providerLabel, resolvedProvider } from '../../ui/provider';
+import { providerLabel, quickChoice, resolvedProvider } from '../../ui/provider';
 import { openPull } from '../../ui/pull';
 import { openRepoPulls, workerRepos } from '../../ui/repos';
 import { openTerminal } from '../../ui/terminal';
@@ -73,17 +78,18 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
   function officeIsFull(): boolean {
     const m = store.machine;
     if (!officeFull(m)) return false;
-    toast(`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn');
+    toast(localText`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn');
     return true;
   }
 
-  function hire(deskId: string, prompt?: string, worktree = false, provider?: AgentProvider, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], via?: 'herald') {
-    net.send({ t: 'worker.spawn', deskId, prompt, worktree, provider, model, effort, issue, repos: repos?.length ? repos : undefined, via });
+  function hire(deskId: string, prompt?: string, worktree = false, provider?: AgentProvider, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], via?: 'herald', codex?: CodexChoice, profile?: WorkerProfile) {
+    const receipt = sendWorker(net, { t: 'worker.spawn', deskId, profile, codex: codex ?? quickChoice(provider), prompt, worktree, provider, model, effort, issue, repos: repos?.length ? repos : undefined, via });
     // The moment notifications start to matter: ask once (it has to come from a key press or click).
     if (settings.notify && notifyPermission() === 'default' && !askedToNotify) {
       askedToNotify = true;
       void askNotifyPermission();
     }
+    return receipt;
   }
 
   function openShell(deskId: string) {
@@ -97,31 +103,33 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     if (!w) {
       if (officeIsFull()) return;
       openPrompt({
-        title: `✨ New task at ${desk.label}`,
-        subtitle: 'A fresh worker will sit down and start on this right away.',
+        title: localText`✨ New task at ${placeLabel(desk.label)}`,
+        subtitle: localText('A fresh worker will sit down and start on this right away.'),
         warning: pressureNote(store.machine),
-        submitLabel: 'Hire & start',
+        submitLabel: localText('Hire & start'),
         providerOption: true,
         worktreeOption: !!store.project?.branch,
         repoOptions: repoChoices(),
-        onSubmit: (text, o) => hire(deskId, text, o.worktree, o.provider, o.model, o.effort, undefined, o.repos),
+        onSubmit: (text, o) => hire(deskId, text, o.worktree, o.provider, o.model, o.effort, undefined, o.repos, undefined, o.codex, o.profile),
       });
     } else if (w.lost) {
       fixLostWorktree(w);
     } else if (isAsleep(w.status)) {
-      toast(`${w.name} is asleep — press R to resume first`, 'warn');
+      toast(localText`${w.name} is asleep — press R to resume first`, 'warn');
     } else if (w.kind === 'shell') {
       openPrompt({
-        title: `🐚 Run in ${w.name}`,
+        title: localText`🐚 Run in ${w.name}`,
         placeholder: 'npm run dev',
-        submitLabel: 'Run ▶',
-        onSubmit: (text) => net.send({ t: 'worker.prompt', workerId: w.id, prompt: text }),
+        submitLabel: localText('Run ▶'),
+        onSubmit: (text) => sendWorker(net, { t: 'worker.prompt', workerId: w.id, prompt: text }),
       });
     } else {
       openPrompt({
-        title: `💬 Prompt ${w.name}`,
-        subtitle: w.status === 'working' ? `${w.name} is busy — your message will be queued in their input box.` : undefined,
-        onSubmit: (text) => net.send({ t: 'worker.prompt', workerId: w.id, prompt: text }),
+        title: localText`💬 Prompt ${workerLabel(w)}`,
+        recipient: { id: w.id, title: live => localText`💬 Prompt ${workerLabel(live)}`,
+          subtitle: live => live.status === 'working' ? localText`${live.name} is busy — your message will be queued in their input box.` : undefined },
+        subtitle: w.status === 'working' ? localText`${w.name} is busy — your message will be queued in their input box.` : undefined,
+        onSubmit: (text) => sendWorker(net, { t: 'worker.prompt', workerId: w.id, prompt: text }),
       });
     }
   }
@@ -131,16 +139,16 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     const desk = plan().byId.get(deskId)!;
     if (officeIsFull()) return;
     openPrompt({
-      title: `✨ Hire a worker at ${desk.label}`,
-      subtitle: 'You can start with an empty prompt and send work later.',
+      title: localText`✨ Hire a worker at ${placeLabel(desk.label)}`,
+      subtitle: localText('You can start with an empty prompt and send work later.'),
       warning: pressureNote(store.machine),
-      placeholder: 'Optional first task…',
-      submitLabel: 'Hire & start',
+      placeholder: localText('Optional first task…'),
+      submitLabel: localText('Hire & start'),
       allowEmpty: true,
       providerOption: true,
       worktreeOption: !!store.project?.branch,
       repoOptions: repoChoices(),
-      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.provider, o.model, o.effort, undefined, o.repos),
+      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.provider, o.model, o.effort, undefined, o.repos, undefined, o.codex, o.profile),
     });
   }
 
@@ -148,13 +156,13 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
   function killWorker(id: string) {
     const w = store.workers.get(id);
     if (!w) return;
-    const where = plan().byId.get(w.deskId)?.label ?? 'the desk';
-    const session = w.kind === 'shell' ? 'shared shell' : `${providerLabel(w.provider, store.project)} session`;
+    const where = placeLabel(plan().byId.get(w.deskId)?.label ?? localText('the desk'));
+    const session = w.kind === 'shell' ? localText('shared shell') : localText`${providerLabel(w.provider, store.project)} session`;
     if (w.meeting) {
       // The meeting's worktree is the whole table's: it's tidied away once they've all gone.
       const m = store.meeting.current;
       const on = m?.id === w.meeting && m.status === 'running';
-      confirmDialog(`Send ${w.name} home?`, on ? `${w.name} is in the meeting on “${m.title}”, which stops without it.` : `${w.name} leaves the meeting room.`, 'Send home', () => net.send({ t: 'worker.kill', workerId: id }));
+      confirmDialog(localText`Send ${w.name} home?`, on ? localText`${w.name} is in the meeting on “${m.title}”, which stops without it.` : localText`${w.name} leaves the meeting room.`, localText('Send home'), () => net.send({ t: 'worker.kill', workerId: id }));
       return;
     }
     if (w.worktree) {
@@ -164,16 +172,16 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
         name: w.name,
         where,
         worktree: w.worktree,
-        repos: w.repos?.length ? [w.worktree.path.split('/').pop() ?? 'its own', ...w.repos.map((r) => r.name)] : undefined,
+        repos: w.repos?.length ? [w.worktree.path.split('/').pop() ?? localText('its own'), ...w.repos.map((r) => r.name)] : undefined,
         ask: () => net.send({ t: 'worker.worktree', workerId: id }),
         onConfirm: (cleanup) => net.send({ t: 'worker.kill', workerId: id, cleanup }),
       });
       return;
     }
     const body = plan().byId.get(w.deskId)?.station
-      ? `This stops its ${session} for everyone, and it forgets what it was asked. The next prompt at the ${where} starts a fresh one.`
-      : `This stops the ${session} at ${where} for everyone and frees the desk.`;
-    confirmDialog(`Send ${w.name} home?`, body, 'Send home', () => net.send({ t: 'worker.kill', workerId: id }));
+      ? localText`This stops its ${session} for everyone, and it forgets what it was asked. The next prompt at the ${where} starts a fresh one.`
+      : localText`This stops the ${session} at ${where} for everyone and frees the desk.`;
+    confirmDialog(localText`Send ${w.name} home?`, body, localText('Send home'), () => net.send({ t: 'worker.kill', workerId: id }));
   }
 
   /** E at a board agent: type it a request. It's hired with it when nobody is there yet. */
@@ -184,32 +192,34 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     const name = STATION_AGENT[kind].name;
     const info = STATION_INFO[kind];
     // A prompt typed into a question it's asking would answer it.
+    if (w?.native && w.native.phase !== 'connected') return openWorkerTerminal(w.id);
     if (w?.status === 'needs_input') {
-      toast(`The ${name} is waiting on an answer — here's its terminal`, 'warn');
+      toast(localText`The ${name} is waiting on an answer — here's its terminal`, 'warn');
       return openWorkerTerminal(w.id);
     }
     // Nobody there yet: asking hires the agent.
     if (!w && officeIsFull()) return;
     const subtitle = !w
-      ? `${info.does}, in a terminal of my own: press O at the kiosk to watch.`
+      ? localText`${info.does}, in a terminal of my own: press O at the kiosk to watch.`
       : isAsleep(w.status)
-        ? `The ${name} is asleep: this wakes it up, and it carries on where it left off.`
+        ? localText`The ${name} is asleep: this wakes it up, and it carries on where it left off.`
         : isBusy(w.status)
-          ? `The ${name} is busy. Your prompt waits in its input box until it's done.`
+          ? localText`The ${name} is busy. Your prompt waits in its input box until it's done.`
           : undefined;
     openPrompt({
-      title: `${info.icon} Ask the ${name}`,
+      title: localText`${info.icon} Ask the ${name}`,
       subtitle,
-      placeholder: `e.g. ${info.example}`,
-      submitLabel: 'Send ✨',
+      placeholder: localText`e.g. ${info.example}`,
+      submitLabel: localText('Send ✨'),
       warning: w ? undefined : pressureNote(store.machine),
-      onSubmit: (text) => net.send({ t: 'station.prompt', deskId, prompt: text }),
+      onSubmit: (text) => sendWorker(net, { t: 'station.prompt', deskId, prompt: text, permission: quickChoice()?.permission }),
     });
   }
 
   function resumeWorker(w: WorkerInfo) {
     if (w.lost) return fixLostWorktree(w);
-    if (!w.sessionId && w.kind !== 'shell') toast(`${w.name} has no saved Claude session — starting a fresh one`, 'warn');
+    if (w.native) return openWorkerTerminal(w.id);
+    if (!w.sessionId && w.kind !== 'shell') toast(localText`${w.name} has no saved Claude session — starting a fresh one`, 'warn');
     net.send({ t: 'worker.resume', workerId: w.id });
   }
 
@@ -229,7 +239,7 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
       others: others.map((o) => o.name),
       openTerminal: isAsleep(w.status) ? undefined : () => openTerminal(net, w.id, () => openWorkerChanges(w.id)),
       rebuild: (all) => {
-        toast(all ? `Rebuilding ${others.length + 1} worktrees…` : `Rebuilding ${w.name}'s worktree…`);
+        toast(all ? localText`Rebuilding ${others.length + 1} worktrees…` : localText`Rebuilding ${w.name}'s worktree…`);
         net.send({ t: 'worker.rebuild', workerId: w.id, all });
       },
       sendHome: () => killWorker(w.id),
@@ -250,11 +260,11 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
       else window.open(w.pr.url, '_blank', 'noopener');
       return;
     }
-    if (!w.worktree) return toast(`${w.name} works in the main checkout — only workers with their own worktree can open a PR`, 'warn');
+    if (!w.worktree) return toast(localText`${w.name} works in the main checkout — only workers with their own worktree can open a PR`, 'warn');
     if (w.lost) return fixLostWorktree(w);
     if (w.prOpening) return;
-    if (!prReady(w)) return toast(`${w.name} is still ${STATUS_LABEL[w.status]} — wait until it's done`, 'warn');
-    toast(`Pushing ${w.worktree.branch} and opening a pull request…`);
+    if (!prReady(w)) return toast(localText`${w.name} is still ${STATUS_LABEL[w.status]} — wait until it's done`, 'warn');
+    toast(localText`Pushing ${w.worktree.branch} and opening a pull request…`);
     net.send({ t: 'worker.pr', workerId: w.id });
   }
 
@@ -268,8 +278,8 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
       const now = store.workers.get(w.id);
       if (!now || now.prOpening) return;
       if (now.lost) return fixLostWorktree(now);
-      if (!prReady(now)) return toast(`${now.name} is still ${STATUS_LABEL[now.status]} — wait until it's done`, 'warn');
-      toast(`Pushing ${now.worktree?.branch ?? 'its branch'} in each of ${now.name}'s repositories and opening pull requests…`);
+      if (!prReady(now)) return toast(localText`${now.name} is still ${STATUS_LABEL[now.status]} — wait until it's done`, 'warn');
+      toast(localText`Pushing ${now.worktree?.branch ?? localText('its branch')} in each of ${now.name}'s repositories and opening pull requests…`);
       net.send({ t: 'worker.pr', workerId: now.id });
     };
     if (!workerRepos(w).some((r) => r.pr)) return open();
@@ -291,7 +301,7 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     closeAllModals();
     standAt(desk);
     const w = store.workerAtDesk(deskId);
-    toast(w ? `You're at ${desk.label}, ${w.name}'s desk` : `You're at ${desk.label}`);
+    toast(w ? localText`You're at ${placeLabel(desk.label)}, ${w.name}'s desk` : localText`You're at ${placeLabel(desk.label)}`);
   }
 
   /** Behind the worker, looking over their shoulder at the laptop (or in front of a board agent's kiosk). */
@@ -345,11 +355,11 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
 
   function deskHint(deskId: string): Hint {
     const w = store.workerAtDesk(deskId);
-    if (!w && plan().byId.get(deskId)?.room) return { k: 'room', parts: [h('span.title', {}, `🤝 ${plan().byId.get(deskId)!.label} · free`), key('E', 'Call a meeting')] };
+    if (!w && plan().byId.get(deskId)?.room) return { k: 'room', parts: [h('span.title', {}, localText`🤝 ${placeLabel(plan().byId.get(deskId)!.label)} · free`), key('E', localText('Call a meeting'))] };
     // The sign over it, if it has one, and L to hang one (or change it).
     const sign = store.floorPlan.labels[deskId]?.text;
-    const labelKey = canLabel(deskId) ? key('L', sign ? 'Sign' : 'Label') : '';
-    const deskName = `${sign ? `🪧 ${sign} · ` : ''}${plan().byId.get(deskId)!.label}`;
+    const labelKey = canLabel(deskId) ? key('L', sign ? localText('Sign') : localText('Label')) : '';
+    const deskName = `${sign ? `🪧 ${sign} · ` : ''}${placeLabel(plan().byId.get(deskId)!.label)}`;
     if (!w) {
       const paused = hiringPaused();
       const m = store.machine;
@@ -357,13 +367,13 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
       return {
         k: `${paused}|${full}|${m.workers}|${m.limit}|${!!m.pressure}|${sign}`,
         parts: [
-          h('span.title', {}, `${deskName} · empty`),
+          h('span.title', {}, localText`${deskName} · empty`),
           ...(full
-            ? [h('span.cost', {}, `🚫 Office full · ${m.workers} of ${m.limit} workers`)]
+            ? [h('span.cost', {}, localText`🚫 Office full · ${m.workers} of ${m.limit} workers`)]
             : [
-                m.pressure ? h('span.cost', { title: `This machine is under pressure: ${m.pressure}` }, '⚠️ Machine under pressure') : '',
-                ...(paused ? [h('span.cost', {}, '💸 Budget spent — hiring resumes tomorrow')] : [key('E', 'Hire a worker'), key('P', 'Hire with a task')]),
-                key('B', 'Shell'),
+                m.pressure ? h('span.cost', { title: localText`This machine is under pressure: ${m.pressure}` }, localText('⚠️ Machine under pressure')) : '',
+                ...(paused ? [h('span.cost', {}, localText('💸 Budget spent — hiring resumes tomorrow'))] : [key('E', localText('Hire a worker')), key('P', localText('Hire with a task'))]),
+                key('B', localText('Shell')),
               ]),
           labelKey,
         ],
@@ -371,31 +381,31 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     }
     if (w.lost && w.worktree) {
       return {
-        k: `lost|${w.id}|${w.lost.branch}|${sign}`,
+        k: `lost|${w.id}|${w.name}|${w.lost.branch}|${sign}`,
         parts: [
-          h('span.title', {}, `${sign ? `🪧 ${sign} · ` : ''}${w.name} · 🌿 worktree deleted`),
-          aside('deleted outside agent-office'),
-          key('E', 'Fix it'),
-          key('X', 'Send home'),
+          h('span.title', {}, localText`${sign ? `🪧 ${sign} · ` : ''}${w.name} · 🌿 worktree deleted`),
+          aside(localText('deleted outside agent-office')),
+          key('E', localText('Fix it')),
+          key('X', localText('Send home')),
           labelKey,
         ],
       };
     }
-    const doing = w.activity ? clip(w.activity, 48) : '';
+    const doing = clip(activityText(w) ?? '', 48);
     const workerProvider = w.kind === 'agent' ? resolvedProvider(w.provider, store.project) : undefined;
     const spent = w.kind === 'agent' && w.usage ? usageLabel(w.usage, workerProvider) : '';
     const shell = w.kind === 'shell';
     return {
-      k: w.status + w.id + (w.pr?.number ?? '') + (w.repos?.map((r) => r.pr?.number ?? '-').join() ?? '') + (w.prOpening ? '!' : '') + doing + spent + (sign ?? ''),
+      k: w.status + w.id + workerLabel(w) + (w.pr?.number ?? '') + (w.repos?.map((r) => r.pr?.number ?? '-').join() ?? '') + (w.prOpening ? '!' : '') + doing + spent + (sign ?? ''),
       parts: [
-        h('span.title', {}, `${sign ? `🪧 ${sign} · ` : ''}${w.name} · ${STATUS_LABEL[w.status]}`),
+        h('span.title', {}, `${sign ? `🪧 ${sign} · ` : ''}${workerLabel(w)} · ${STATUS_LABEL[w.status]}`),
         doing ? aside(doing) : '',
         spent ? h('span.cost', { title: usageTitle(w.usage!, workerProvider) }, spent) : '',
-        key('E', 'Open terminal'),
-        key('C', 'Changes'),
-        isAsleep(w.status) ? key('R', shell ? 'Restart' : 'Resume') : key('P', shell ? 'Run command' : 'Prompt'),
-        w.repos?.length ? reposKey(w) : w.pr ? key('O', `PR #${w.pr.number}`) : w.prOpening ? aside('⏳ Opening PR…') : prReady(w) ? key('O', 'Open PR') : '',
-        key('X', 'Send home'),
+        key('E', localText('Open terminal')),
+        key('C', localText('Changes')),
+        isAsleep(w.status) ? key('R', shell ? localText('Restart') : localText('Resume')) : key('P', shell ? localText('Run command') : localText('Prompt')),
+        w.repos?.length ? reposKey(w) : w.pr ? key('O', localText`PR #${w.pr.number}`) : w.prOpening ? aside(localText('⏳ Opening PR…')) : prReady(w) ? key('O', localText('Open PR')) : '',
+        key('X', localText('Send home')),
         labelKey,
       ],
     };
@@ -405,9 +415,9 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
   function reposKey(w: WorkerInfo) {
     const repos = workerRepos(w);
     const prs = repos.filter((r) => r.pr).length;
-    if (w.prOpening) return aside('⏳ Opening PRs…');
-    if (prs) return key('O', `${prs} of ${repos.length} PRs`);
-    return prReady(w) ? key('O', `Open PRs (${repos.length} repos)`) : '';
+    if (w.prOpening) return aside(localText('⏳ Opening PRs…'));
+    if (prs) return key('O', localText`${prs} of ${repos.length} PRs`);
+    return prReady(w) ? key('O', localText`Open PRs (${repos.length} repos)`) : '';
   }
 
   function stationHint(deskId: string): Hint {
@@ -423,22 +433,22 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
         parts: [
           h('span.title', {}, `${info.icon} ${STATION_AGENT[kind].name}`),
           aside(info.offer.replace(/^Ask me /, '')),
-          full ? h('span.cost', {}, `🚫 Office full · ${m.workers} of ${m.limit} workers`) : key('E', 'Prompt'),
+          full ? h('span.cost', {}, localText`🚫 Office full · ${m.workers} of ${m.limit} workers`) : key('E', localText('Prompt')),
         ],
       };
     }
-    const doing = w.activity ? clip(w.activity, 48) : '';
+    const doing = clip(activityText(w) ?? '', 48);
     const provider = resolvedProvider(w.provider, store.project);
     const spent = w.usage ? usageLabel(w.usage, provider) : '';
     return {
-      k: w.status + w.id + doing + spent,
+      k: w.status + w.id + workerLabel(w) + doing + spent,
       parts: [
-        h('span.title', {}, `${info.icon} ${w.name} · ${STATUS_LABEL[w.status]}`),
+        h('span.title', {}, `${info.icon} ${workerLabel(w)} · ${STATUS_LABEL[w.status]}`),
         doing ? aside(doing) : '',
         spent ? h('span.cost', { title: usageTitle(w.usage!, provider) }, spent) : '',
-        key('E', isAsleep(w.status) ? 'Wake with a prompt' : 'Prompt'),
-        key('O', 'Terminal'),
-        key('X', 'Send home'),
+        key('E', isAsleep(w.status) ? localText('Wake with a prompt') : localText('Prompt')),
+        key('O', localText('Terminal')),
+        key('X', localText('Send home')),
       ],
     };
   }
@@ -478,20 +488,20 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
     const desk = freeDesk();
     const awake = [...store.workers.values()].filter((w) => w.kind === 'agent' && !isAsleep(w.status));
     if (!desk && !awake.length) {
-      toast('Every desk and bean bag is taken — send a worker home first', 'warn');
+      toast(localText('Every desk and bean bag is taken — send a worker home first'), 'warn');
       return;
     }
     openAsk({
       title,
       ...text,
-      newDesk: desk ? plan().byId.get(desk)!.label : undefined,
+      newDesk: desk ? placeLabel(plan().byId.get(desk)!.label) : undefined,
       workers: awake.map((w) => ({ id: w.id, name: w.name, color: w.color, status: w.status })),
       worktreeOption: !!store.project?.branch,
       providerOption: true,
       repoOptions: repoChoices(),
-      onSubmit: (prompt, to, worktree, provider, model, effort, repos) => {
-        if (to) net.send({ t: 'worker.prompt', workerId: to, prompt, issue });
-        else if (desk) hire(desk, prompt, worktree, provider, model, effort, issue, repos);
+      onSubmit: (prompt, to, worktree, provider, model, effort, repos, codex, profile) => {
+        if (to) return sendWorker(net, { t: 'worker.prompt', workerId: to, prompt, issue });
+        if (desk) return hire(desk, prompt, worktree, provider, model, effort, issue, repos, undefined, codex, profile);
       },
     });
   }
@@ -499,7 +509,7 @@ export function installWorkerActions(ctx: Ctx, core: CoreState, parts: WorkerAct
   /** What the boards' buttons do: hand an issue to a worker, queue it, call a meeting about it, go to a desk, take its card. */
   function boardActions() {
     return {
-      queue: (prompt: string, title: string, issue: number, provider?: AgentProvider, model?: string, effort?: AgentEffort) => net.send({ t: 'queue.add', prompt, title, issue, provider, model, effort }),
+      queue: (prompt: string, title: string, issue: number, provider?: AgentProvider, model?: string, effort?: AgentEffort, permission?: import('../../../shared/protocol').QueueTask['permission']) => net.send({ t: 'queue.add', permission, prompt, title, issue, provider, model, effort }),
       assign: (prompt: string, title: string, issue?: number) => sendToWorker(`🤖 ${title}`, { initial: prompt }, issue),
       ask: (context: string, title: string) => sendToWorker(`✍️ ${title}`, { context }),
       meeting: (preset: MeetingPreset) => parts.meeting.showMeeting(preset),

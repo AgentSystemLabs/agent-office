@@ -1,14 +1,19 @@
 // Workers at their desks: what they are, their worktrees and their terminals.
 
 import type { AgentEffort, AgentProvider } from './agents.js';
+import type { CodexChoice, NativeInfo } from '../codex-office.js';
+import type { WorkerJob, WorkerProfile } from '../worker-profile.js';
 import type { Usage } from './usage.js';
 
 export type WorkerStatus =
   | 'starting' // PTY launched, agent booting
   | 'idle' // waiting for a first prompt
+  | 'untracked' // running, but no startup hook has reported
   | 'working' // agent is busy
   | 'needs_input' // permission prompt / question open
   | 'done' // finished its turn
+  | 'failed' // the turn failed, the process can accept another prompt
+  | 'cancelled' // interrupted by the user
   | 'exited' // process ended (can be resumed if it had a session)
   | 'offline'; // restored from disk after a server restart; resumable
 
@@ -26,11 +31,14 @@ export interface WorkerTask {
   summary: string;
 }
 
-export interface WorkerInfo {
+export interface WorkerInfo extends WorkerJob {
+  /** Incremented on profile edits only, for simultaneous editors. Missing on older desks. */
+  profileRevision?: number;
   id: string;
   /** 'agent' runs the selected provider; 'shell' is a plain shared login shell. */
   kind: WorkerKind;
   provider?: AgentProvider;
+  native?: NativeInfo;
   /** Model requested for this worker, instead of the office's configured default: a Claude model alias, an OpenCode provider/model id, a Codex, Grok, Muse or Pi model id, or an opaque DeepSeek Harness catalog id. What its session says it runs on is `usage.model`. */
   model?: string;
   /** Reasoning effort requested for this worker, when one was chosen. */
@@ -89,7 +97,7 @@ export interface WorkerInfo {
   /** Reported session tokens and cost, when the provider supplies them (agents only). */
   usage?: Usage;
   /** Who last typed into its terminal (or sent it a prompt), and when. */
-  lastInput?: { by: string; at: number };
+  lastInput?: { by: string; at: number; workerId?: string };
   /** The meeting it was called to, for a worker at the meeting room's table (see Meeting). */
   meeting?: string;
   /**
@@ -177,7 +185,8 @@ export interface JailState {
 export type WorkerClientMsg =
   /** With `issue`, the worker is there for that GitHub issue: it moves to In progress at once, is assigned on GitHub (which keeps it there) and taken off the queue. */
   /** With `repos` (other floors' ids), the worker works in their repositories too, each in a worktree of its own (see WorkerInfo.repos). */
-  | { t: 'worker.spawn'; deskId: string; prompt?: string; worktree?: boolean; kind?: WorkerKind; provider?: AgentProvider; model?: string; effort?: AgentEffort; issue?: number; repos?: string[]; via?: 'herald' }
+  | { t: 'worker.spawn'; requestId?: string; profile?: WorkerProfile; codex?: CodexChoice; deskId: string; prompt?: string; worktree?: boolean; kind?: WorkerKind; provider?: AgentProvider; model?: string; effort?: AgentEffort; issue?: number; repos?: string[]; via?: 'herald' }
+  | { t: 'worker.profile'; workerId: string; profile: WorkerProfile; revision: number; requestId?: string }
   | { t: 'worker.resume'; workerId: string }
   | { t: 'worker.kill'; workerId: string; cleanup?: WorktreeCleanup }
   /** Asks what the worker's worktree holds; answered with a `worker.worktree` message. */
@@ -187,12 +196,12 @@ export type WorkerClientMsg =
   | { t: 'worker.attach'; workerId: string }
   | { t: 'worker.detach'; workerId: string }
   /** With `issue`, the prompt hands the worker that GitHub issue, which is taken as for worker.spawn. */
-  | { t: 'worker.prompt'; workerId: string; prompt: string; issue?: number }
+  | { t: 'worker.prompt'; requestId?: string; workerId: string; prompt: string; issue?: number }
   /**
    * A prompt for the agent standing by a board (`deskId` is its kiosk, see STATIONS in layout). It's
    * typed into its session, which is woken up first if it's asleep, or hired there when nobody is.
    */
-  | { t: 'station.prompt'; deskId: string; prompt: string }
+  | { t: 'station.prompt'; requestId?: string; deskId: string; prompt: string; permission?: Exclude<CodexChoice['permission'], 'full'> }
   /** Push a worktree worker's branch and open a pull request for it, drafted from its task. */
   | { t: 'worker.pr'; workerId: string }
   | { t: 'term.input'; workerId: string; data: string }
@@ -201,6 +210,7 @@ export type WorkerClientMsg =
   | { t: 'term.resize'; workerId: string; cols: number; rows: number };
 
 export type WorkerServerMsg =
+  | { t: 'worker.receipt'; requestId: string; saved: boolean }
   | { t: 'worker.update'; worker: WorkerInfo }
   /** A worker's gone; `jail`, when it was sent home on a map that locks workers up (MapPlan.sendHome), with it in there now. */
   | { t: 'worker.remove'; workerId: string; jail?: JailState }

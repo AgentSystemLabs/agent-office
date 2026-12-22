@@ -17,6 +17,7 @@ import type { Client } from './client.js';
 /** The first of the office: accounts and sign-in, the people in it, chat, the arcade, and the building's floors. */
 export function createCore(ctx: Ctx, cfg: Config, publicDir: string): Core {
   const accounts = new Accounts(cfg.dataDir);
+  if (process.env.AGENT_OFFICE_LOCAL_ONLY === '1' && accounts.unreadableFile) throw new Error('accounts.json 格式錯誤');
   const auth = new Auth(cfg.verifier, cfg.salt, cfg.secret, accounts);
   const clients = new Map<string, Client>();
   // Kept on disk, so a restart doesn't wipe it.
@@ -39,7 +40,7 @@ export function createCore(ctx: Ctx, cfg: Config, publicDir: string): Core {
 
   // --- The building: a floor per project, each with its own workers, boards and queue -----------
   const building = new Building(cfg.dataDir, cfg.projectsDir);
-  if (cfg.projects) {
+  if (cfg.projects && (process.env.AGENT_OFFICE_LOCAL_ONLY !== '1' || !building.projectsDirState().custom)) {
     const err = building.setProjectsDir(cfg.projects, 'the command line');
     if (err) console.error(`agent-office: --projects: ${err}`);
   }

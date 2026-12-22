@@ -1,3 +1,4 @@
+import { ui as localText } from '../ui/language';
 /**
  * The building's map changing (the office, or a map of its own like the castle): the old world goes,
  * the new one's put up with everyone in their seats, and you come in where it has you arrive. Also
@@ -108,7 +109,7 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
     const f = builtFloors()[0];
     if (!f) return;
     parts.travel.leaveRoofFor(f.id);
-    toast(`The building's ${plan().icon} ${plan().name} now, with no rooftop bar: down you go`);
+    toast(localText`The building's ${plan().icon} ${plan().name} now, with no rooftop bar: down you go`);
   }
 
   ctx.messages.on('floors', () => noticeWaiting());
@@ -123,14 +124,14 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
       if (f.id === store.floor) continue;
       elsewhere += f.waiting;
       if (before !== undefined && f.waiting > before) {
-        toast(`🙋 A worker on the ${f.name} floor is waiting on someone — take the elevator up`, 'warn');
+        toast(localText`🙋 A worker on the ${f.name} floor is waiting on someone — take the elevator up`, 'warn');
         sound.ding('needs_input');
       }
     }
     const badge = $('floors-waiting');
     badge.textContent = elsewhere ? String(elsewhere) : '';
     badge.classList.toggle('hidden', !elsewhere);
-    $('project').title = elsewhere ? `${elsewhere} worker${elsewhere === 1 ? '' : 's'} on other floors waiting on someone — click to go there` : 'Floors: go to another project';
+    $('project').title = elsewhere ? localText`${elsewhere} worker${elsewhere === 1 ? '' : 's'} on other floors waiting on someone — click to go there` : localText('Floors: go to another project');
   }
 
   return { paintFloor, applyMap, offTheRoof, noticeWaiting };

@@ -1,9 +1,9 @@
+import { ui as localText, zh } from '../ui/language';
 import * as THREE from 'three';
 import { FLOOR, SLAB, STREET_Y, WALL_HEIGHT, WALL_T, WING, wingMinZ } from '../../shared/layout';
 import type { SkyState, Theme, Weather } from '../../shared/protocol';
 import { guessPlace, skyNow, sunPosition } from '../../shared/sun';
 import type { NightParts } from './outside';
-
 /*
  * Day, night and the weather outside the windows. The server says where the office is and what the
  * weather is doing (server/sky.ts). From that and the office's clock, sped up so a whole day and
@@ -204,7 +204,7 @@ THREE.Material.prototype.onBeforeCompile = function (shader) {
 
 // ---- The sky ------------------------------------------------------------------------------------
 
-const LABEL: Record<Weather, string> = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', fog: 'Fog' };
+const LABEL: Record<Weather, string> = { clear: localText('Clear'), cloudy: localText('Cloudy'), rain: localText('Rain'), storm: localText('Thunderstorm'), snow: localText('Snow'), fog: localText('Fog') };
 const ICON: Record<Weather, string> = { clear: '☀️', cloudy: '☁️', rain: '🌧️', storm: '⛈️', snow: '🌨️', fog: '🌫️' };
 
 /** "🌙 Clear · 9:41 PM outside · Berlin, Germany, 11 °C", for Settings: the time of day in the sky (see skyTime). */
@@ -212,9 +212,9 @@ export function describeSky(s: SkyState, now = Date.now()): string {
   const sky = skyNow(now, s);
   const night = sunPosition(sky, s.lat, s.lon).el < -4 * DEG;
   const icon = s.weather === 'clear' && night ? '🌙' : ICON[s.weather];
-  const time = new Date(sky + s.utcOffset * 60_000).toLocaleTimeString([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+  const time = new Date(sky + s.utcOffset * 60_000).toLocaleTimeString(zh() ? 'zh-TW' : 'en', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
   const where = s.city ? ` · ${s.city}${s.temp !== undefined ? `, ${s.temp} °C` : ''}` : '';
-  return `${icon} ${LABEL[s.weather]} · ${time} outside${where}`;
+  return localText`${icon} ${LABEL[s.weather]} · ${time} outside${where}`;
 }
 
 const lerp = THREE.MathUtils.lerp;

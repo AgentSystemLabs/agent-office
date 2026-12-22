@@ -1,3 +1,4 @@
+import { ui as localText } from './language';
 import { ROOF, ROOF_NAME } from '../../shared/rooftop';
 import { store } from '../state';
 import type { Voice } from '../voice';
@@ -23,18 +24,18 @@ export function renderPeople(voice: Voice, onEditProfile: () => void, onWalkTo: 
     const sub = doing[i];
     const li = h(
       'li',
-      { 'data-peer': p.id, class: p.lite && !you ? undefined : 'walk', title: you ? 'Change your character' : p.lite ? `${p.name} is on the 2D view` : `${store.onMyFloor(p) ? 'Walk over to' : 'Take the elevator to'} ${p.name}${sub ? ` (${sub})` : ''}` },
+      { 'data-peer': p.id, class: p.lite && !you ? undefined : 'walk', title: you ? localText('Change your character') : p.lite ? localText`${p.name} is on the 2D view` : `${store.onMyFloor(p) ? localText('Walk over to') : localText('Take the elevator to')} ${p.name}${sub ? ` (${sub})` : ''}` },
       h('span.dot', { style: `background:${p.color}` }),
       h('span.name', {}, p.name, sub ? h('span.sub', {}, sub) : null),
-      p.account ? h('span.acct', { title: `Signed in with ${you ? 'your' : 'their'} own account` }, '✓') : null,
-      you ? h('span.you', {}, '(you)') : null,
+      p.account ? h('span.acct', { title: localText`Signed in with ${you ? localText('your') : localText('their')} own account` }, '✓') : null,
+      you ? h('span.you', {}, localText('(you)')) : null,
       // Somewhere else in the building: which floor.
       !you && !store.onMyFloor(p)
         ? p.floor === ROOF
-          ? h('span.where', { title: 'Up on the roof' }, `🍸 ${ROOF_NAME}`)
-          : h('span.where', { title: 'On another floor' }, `🛗 ${store.floors.find((f) => f.id === p.floor)?.name ?? 'lobby'}`)
+          ? h('span.where', { title: localText('Up on the roof') }, `🍸 ${localText(ROOF_NAME)}`)
+          : h('span.where', { title: localText('On another floor') }, `🛗 ${store.floors.find((f) => f.id === p.floor)?.name ?? localText('lobby')}`)
         : null,
-      p.sharing ? h('span', { title: 'Sharing screen' }, '🖥️') : null,
+      p.sharing ? h('span', { title: localText('Sharing screen') }, '🖥️') : null,
       h('span.mic', {}, mic),
     );
     li.addEventListener('click', () => (you ? onEditProfile() : onWalkTo(p.id)));

@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import './ui.css';
 // The 📝 whiteboard window, and the drawing on the whiteboard in the office. Excalidraw itself is in
 // whiteboard-app.ts, loaded the first time either needs it.
@@ -39,11 +40,11 @@ let redrawBoard = () => {};
 export function openWhiteboard(net: Net) {
   if (open) return;
   const floor = store.floor;
-  if (!floor) return toast('Take the elevator to a floor first', 'warn');
+  if (!floor) return toast(localText('Take the elevator to a floor first'), 'warn');
   const people = h('div.wb-people');
-  const close = h('button.btn.close', { 'aria-label': 'Close', title: 'Close (Esc)' }, '✕');
-  const host = h('div.wb-host', {}, h('div.wb-loading', {}, '✏️ Getting the markers out…'));
-  const el = h('div.wb-window', { role: 'dialog', 'aria-label': 'Whiteboard' }, h('header', {}, h('h2', {}, '📝 Whiteboard'), people, close), host);
+  const close = h('button.btn.close', { 'aria-label': localText('Close'), title: localText('Close (Esc)') }, '✕');
+  const host = h('div.wb-host', {}, h('div.wb-loading', {}, localText('✏️ Getting the markers out…')));
+  const el = h('div.wb-window', { role: 'dialog', 'aria-label': localText('Whiteboard') }, h('header', {}, h('h2', {}, localText('📝 Whiteboard')), people, close), host);
   // Esc first gets you out of whatever you're doing in Excalidraw (typing, drawing, a menu, a tool),
   // then lets go of what's selected, and once there's nothing left, closes the window.
   const onKey = (e: KeyboardEvent) => {
@@ -58,7 +59,7 @@ export function openWhiteboard(net: Net) {
     people,
     modal: openModal(el, {
       escCloses: false,
-      doing: '🖍️ at the whiteboard',
+      doing: localText('🖍️ at the whiteboard'),
       onClose: () => {
         window.removeEventListener('keydown', onKey, true);
         unsubscribe.forEach((off) => off());
@@ -78,9 +79,9 @@ export function openWhiteboard(net: Net) {
     (m) => {
       if (open !== board) return;
       host.replaceChildren();
-      board.app = m.mountWhiteboard(host, (msg) => net.send(msg), `${store.project?.name ?? 'office'} whiteboard`);
+      board.app = m.mountWhiteboard(host, (msg) => net.send(msg), localText`${store.project?.name ?? 'office'} whiteboard`);
     },
-    () => host.replaceChildren(h('div.wb-loading', {}, "Couldn't load the whiteboard. Check your connection and open it again.")),
+    () => host.replaceChildren(h('div.wb-loading', {}, localText("Couldn't load the whiteboard. Check your connection and open it again."))),
   );
 }
 
@@ -90,8 +91,8 @@ function renderPeople() {
   const others = store.drawing.filter((id) => id !== store.you).flatMap((id) => store.peers.get(id) ?? []);
   open.people.replaceChildren(
     ...(others.length
-      ? [h('span.wb-live', {}, 'LIVE'), ...others.map((p) => h('span.wb-person', { title: `${p.name} is drawing` }, h('span.dot', { style: `background:${p.color}` }), p.name))]
-      : [h('span.wb-alone', {}, 'Just you for now. Anyone on this floor can join in.')]),
+      ? [h('span.wb-live', {}, localText('LIVE')), ...others.map((p) => h('span.wb-person', { title: localText`${p.name} is drawing` }, h('span.dot', { style: `background:${p.color}` }), p.name))]
+      : [h('span.wb-alone', {}, localText('Just you for now. Anyone on this floor can join in.'))]),
   );
 }
 

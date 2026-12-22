@@ -7,6 +7,7 @@ import { MEETING_SEATS } from '../shared/layout.js';
 import { MEETING_NOTES_DIR, MEETING_PATTERNS, isMeetingPattern, meetingRecord, outputProblem, slugify } from '../shared/meetings.js';
 import { isAgentEffort, isAgentProvider, tokensOf, type AgentChoice, type AgentEffort, type AgentProvider, type Meeting, type MeetingRecord, type MeetingRequest, type MeetingState, type MeetingTurn, type WorkerInfo, type WorkerStatus } from '../shared/protocol.js';
 import { validateWorkerEffort, validateWorkerModel } from './agents.js';
+import { validateChoice } from './native/permissions.js';
 import { providerMeta, takesEffort, takesModel } from '../shared/providers.js';
 import { gitError, type WorktreeRef, type WorktreeState } from './worktrees.js';
 import { PROMPTS, fillPrompt, type PromptId, type PromptVars } from '../shared/prompts.js';
@@ -20,7 +21,7 @@ export interface MeetingWorkers {
   readonly officeDefault?: AgentChoice;
   list(): WorkerInfo[];
   /** Seats an agent at a chair of the meeting table, for meeting `meeting`, in its worktree when it has one. */
-  seat(deskId: string, by: string, prompt: string, provider: AgentProvider, model: string | undefined, effort: AgentEffort | undefined, meeting: { id: string; worktree?: Meeting['worktree'] }, owner?: string): WorkerInfo | string;
+  seat(deskId: string, by: string, prompt: string, provider: AgentProvider, model: string | undefined, effort: AgentEffort | undefined, meeting: { id: string; worktree?: Meeting['worktree'] }, owner?: string, permission?: MeetingRequest['permission']): WorkerInfo | string;
   prompt(id: string, text: string, by?: string): string | undefined;
   /** Keys into its terminal: Esc, to stop what it's doing. */
   write(id: string, data: string, by: string): void;
@@ -72,18 +73,8 @@ interface Part {
   ask: string;
 }
 
-/**
- * The meeting room. A meeting seats 2–5 agents round the table, each with a role, and runs them
- * through the rounds of its pattern (shared/meetings.ts): in each step every worker with a part gets
- * it as a prompt, and the step is over when each of them has ended its turn with its part written to
- * the file it names. Checking the files, not the talk, is what moves a meeting on. It ends when the
- * output file is written, and stops early, saying why, when a worker won't write its part or when a
- * worker leaves. What the table has used is added up to be shown, and never stops it.
- *
- * Everyone at the table shares the meeting's own git worktree (in a git project). When it's done,
- * the office commits the output there, or for a review panel posts it on the pull request. The
- * workers stay at the table to be looked at until the room is cleared or the next meeting is called.
- */
+/** Meetings advance when each participant has ended its turn and written its assigned file.
+ * The shared worktree is retained until the last participant has left. */
 export class MeetingRoom {
   private current: Meeting | null = null;
   private past: MeetingRecord[] = [];
@@ -108,6 +99,7 @@ export class MeetingRoom {
   ) {
     this.statePath = path.join(dataDir, 'meetings.json');
     this.restore();
+    if (this.current) for (const w of workers.list()) this.renameWorker(w);
     this.timer = setInterval(() => this.tick(), PUMP_MS);
   }
 
@@ -115,7 +107,6 @@ export class MeetingRoom {
     return { current: this.current && { ...this.current, seats: this.current.seats.map((s) => ({ ...s })), turns: this.current.turns.map((t) => ({ ...t })) }, past: this.past.slice() };
   }
 
-  /** Calls a meeting. Returns why it couldn't, or undefined once everyone is sitting down. */
   /** `owner` is the account calling it: the workers run on its sign-ins, and a review panel's review is posted as it. */
   start(req: MeetingRequest, by: string, owner?: string): string | undefined {
     if (this.current?.status === 'running') return `The meeting room is busy with “${this.current.title}”: stop that meeting first`;
@@ -125,13 +116,12 @@ export class MeetingRoom {
     if (paused) return paused;
     const prompt = String(req.prompt ?? '').replace(/\r\n?/g, '\n').trim().slice(0, PROMPT_MAX);
     if (!prompt) return 'Say what the meeting is about';
-    // Nobody picked: the office's default worker, model and effort included.
     const picked = req.provider !== undefined ? { provider: req.provider, model: req.model, effort: req.effort } : (this.workers.officeDefault ?? { provider: this.workers.defaultProvider });
     const provider = picked.provider;
     if (!isAgentProvider(provider) || (provider === 'custom' && this.workers.defaultProvider !== 'custom')) return 'Unknown agent provider';
     const model = takesModel(provider) ? picked.model || undefined : undefined;
     const effort = takesEffort(provider) && isAgentEffort(picked.effort) ? picked.effort : undefined;
-    const bad = validateWorkerModel('agent', provider, model) ?? validateWorkerEffort('agent', provider, effort);
+    const bad = validateChoice(provider, req.permission === undefined ? undefined : { permission: req.permission }) ?? validateWorkerModel('agent', provider, model) ?? validateWorkerEffort('agent', provider, effort);
     if (bad) return bad;
 
     const given = Array.isArray(req.roles) ? req.roles.map((r) => String(r ?? '').replace(/\s+/g, ' ').trim().slice(0, ROLE_MAX)) : [];
@@ -157,6 +147,7 @@ export class MeetingRoom {
     // The last meeting's workers make room: they go home, and their worktree is tidied away after them.
     const last = this.current;
     if (last) void this.dismiss(last);
+    if (last && !last.cleared) return 'Could not save worker progress. Check disk access.';
     const busy = MEETING_SEATS.slice(0, count).find((d) => this.workers.list().some((w) => w.deskId === d.id));
     if (busy) return 'Someone is still sitting at the meeting table';
 
@@ -174,7 +165,7 @@ export class MeetingRoom {
       title,
       prompt,
       output,
-      seats: roles.map((role, i) => ({ role, deskId: MEETING_SEATS[i].id })),
+      seats: roles.map((role, i) => ({ role, ...(!given[i] && { defaultRole: true }), deskId: MEETING_SEATS[i].id })),
       parts: pattern.needs === 'parts' ? parts : undefined,
       pr,
       issue,
@@ -201,10 +192,10 @@ export class MeetingRoom {
     for (let i = 0; i < m.seats.length; i++) {
       const part = first.find((p) => p.seat === i);
       const text = `${this.brief(m, i)}\n\n${part ? this.ask(m, part) : this.say('meeting.wait')}`;
-      const w = this.workers.seat(m.seats[i].deskId, `${by} (meeting)`, text, provider, model, effort, { id, worktree }, owner);
+      const w = this.workers.seat(m.seats[i].deskId, `${by} (meeting)`, text, provider, model, effort, { id, worktree }, owner, req.permission);
       if (typeof w === 'string') {
         for (const s of m.seats) if (s.workerId) void this.workers.kill(s.workerId);
-        if (worktree && this.trees) void this.trees.remove(worktree, 'all');
+        if (worktree && this.trees && !this.workers.list().some(w => w.meeting === m.id)) void this.trees.remove(worktree, 'all');
         return w;
       }
       m.seats[i].workerId = w.id;
@@ -232,15 +223,20 @@ export class MeetingRoom {
     const m = this.current;
     if (!m) return 'Nobody is in the meeting room';
     if (m.status === 'running') return 'The meeting is still on: stop it first';
-    this.events.toast(`🤝 ${by} cleared the meeting room`, 'info');
     void this.dismiss(m);
+    if (!m.cleared) return 'Could not save worker progress. Check disk access.';
+    this.events.toast(`🤝 ${by} cleared the meeting room`, 'info');
     this.archive(m);
     this.current = null;
     this.changed();
     return undefined;
   }
 
-  /** A worker changed: cheap unless it's at the table. */
+  renameWorker(info: WorkerInfo) {
+    const seat = this.current?.seats.find(s => s.workerId === info.id);
+    if (seat && seat.workerName !== info.name) { seat.workerName = info.name; this.changed(); }
+  }
+
   onWorker(info: WorkerInfo) {
     if (info.meeting && info.meeting === this.current?.id) this.pump();
   }
@@ -294,7 +290,7 @@ export class MeetingRoom {
     for (const s of m.seats) {
       const w = s.workerId ? byId.get(s.workerId) : undefined;
       if (!w) return this.halt(m, `the ${s.role} (${s.workerName ?? 'its worker'}) was sent home`);
-      if (w.status === 'exited') return this.halt(m, `the ${s.role}'s agent (${w.name}) exited`);
+      if (w.status === 'exited' || w.status === 'failed' || w.status === 'cancelled') return this.halt(m, `the ${s.role}'s agent (${w.name}) ${w.status}`);
     }
     let changed = false;
     for (const t of m.turns) {
@@ -455,7 +451,12 @@ export class MeetingRoom {
     if (m.cleared) return;
     m.cleared = true;
     const here = new Set(this.workers.list().map((w) => w.id));
-    await Promise.all(m.seats.filter((s) => s.workerId && here.has(s.workerId)).map((s) => this.workers.kill(s.workerId!)));
+    const leaving = m.seats.filter((s) => s.workerId && here.has(s.workerId)).map((s) => this.workers.kill(s.workerId!));
+    if (this.workers.list().some(w => w.meeting === m.id)) {
+      m.cleared = false;
+      return;
+    }
+    await Promise.all(leaving);
     const wt = m.worktree;
     if (!wt || !this.trees) return this.persist();
     // Kept with the floor's state already (keepNotes): the notes, and a review panel's review, which
@@ -671,7 +672,6 @@ export class MeetingRoom {
     return true;
   }
 
-  /** Copies the meeting's notes and output next to the floor's other state, where they outlive its worktree. */
   private keepNotes(m: Meeting) {
     try {
       const to = path.join(this.dataDir, 'meetings', m.id);

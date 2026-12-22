@@ -4,13 +4,9 @@ import { randomBytes } from 'node:crypto';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { providerAdapter } from '../providers/index.js';
 import type { UsageTracker } from '../usage.js';
-import type { Worker } from './types.js';
+import type { Worker, WorkerHandle } from './types.js';
 
-export const NAMES = [
-  'Pixel', 'Byte', 'Nibble', 'Sprocket', 'Widget', 'Gizmo', 'Bolt', 'Cosmo', 'Dot', 'Echo',
-  'Fizz', 'Glitch', 'Hopper', 'Jinx', 'Kilo', 'Lumen', 'Mochi', 'Noodle', 'Orbit', 'Pip',
-  'Quark', 'Rivet', 'Sparky', 'Tofu', 'Uno', 'Volt', 'Waffle', 'Zippy',
-];
+export { NAMES } from '../../shared/worker-names.js';
 export const COLORS = ['#ff8a5b', '#5bc0eb', '#9bc53d', '#fde74c', '#c3423f', '#b388eb', '#f7aef8', '#72ddf7', '#ffb400', '#00a6a6'];
 
 export function newWorker(info: WorkerInfo, tracker: UsageTracker, hookToken = randomBytes(16).toString('hex')): Worker {
@@ -30,5 +26,50 @@ export function newWorker(info: WorkerInfo, tracker: UsageTracker, hookToken = r
     namedAt: 0,
     taskEpoch: 0,
     tracker,
+  };
+}
+
+type HandleActions = Pick<WorkerHandle, 'setStatus' | 'emit' | 'persist' | 'notePrompt' | 'noteTool' | 'notePr' | 'clearTask' | 'scheduleScan' | 'prompt'>;
+
+/** Keep getters live when the terminal is replaced. */
+export function workerHandle(w: Worker, actions: HandleActions): WorkerHandle {
+  return {
+    get info() {
+      return w.info;
+    },
+    get state() {
+      return w.state;
+    },
+    get running() {
+      return !!w.pty;
+    },
+    get bootBlocked() {
+      return !!w.bootBlocked;
+    },
+    set bootBlocked(v) {
+      w.bootBlocked = v;
+    },
+    get leftNeedsInputAt() {
+      return w.leftNeedsInputAt;
+    },
+    set leftNeedsInputAt(v) {
+      w.leftNeedsInputAt = v;
+    },
+    get failStreak() {
+      return w.failStreak;
+    },
+    set failStreak(v) {
+      w.failStreak = v;
+    },
+    get tracker() {
+      return w.tracker;
+    },
+    get pendingPrompt() {
+      return w.pendingPrompt;
+    },
+    set pendingPrompt(v) {
+      w.pendingPrompt = v;
+    },
+    ...actions,
   };
 }

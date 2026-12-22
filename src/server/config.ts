@@ -1,3 +1,4 @@
+import { saveState } from './workers/state-file.js';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import os from 'node:os';
@@ -216,6 +217,7 @@ export function excludeFromGit(dir: string, entry = '.agent-office/') {
 }
 
 export function loadConfig(argv: string[]): Config {
+  const localOnly = process.env.AGENT_OFFICE_LOCAL_ONLY === '1';
   let project = '';
   let home = officeHome();
   let homeGiven = !!process.env.AGENT_OFFICE_HOME;
@@ -241,7 +243,7 @@ export function loadConfig(argv: string[]): Config {
   let city = process.env.AGENT_OFFICE_CITY || '';
   let weather = process.env.AGENT_OFFICE_WEATHER || '';
   let realTimeSky = process.env.AGENT_OFFICE_SKY_CLOCK === 'real';
-  const iceServers: RTCIceServerLike[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  const iceServers: RTCIceServerLike[] = localOnly ? [] : [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
   // A container can't take --turn (deploy/container/compose.yaml), so the TURN servers come from the environment too.
   for (const url of (process.env.AGENT_OFFICE_TURN ?? '').split(/\s+/).filter(Boolean)) iceServers.push(parseTurn(url));
 
@@ -336,6 +338,14 @@ export function loadConfig(argv: string[]): Config {
     }
   }
 
+  if (localOnly) {
+    host = '127.0.0.1';
+    trustProxy = false;
+    webhook = undefined;
+    city = '';
+    iceServers.length = 0;
+  }
+
   // An office already runs in this project (started here before there were floors): carry on with
   // it, its workers and its password, rather than open an empty building somewhere else.
   const cwd = process.cwd();
@@ -375,10 +385,17 @@ export function loadConfig(argv: string[]): Config {
   let stored: { password?: string; verifier?: string; salt?: string; secret?: string; claimedAt?: number } = {};
   try {
     stored = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    if (!stored || Array.isArray(stored) || typeof stored !== 'object' ||
+        (stored.password !== undefined && (typeof stored.password !== 'string' || !stored.password)) ||
+        (stored.secret !== undefined && (typeof stored.secret !== 'string' || !stored.secret)) ||
+        (stored.salt !== undefined && (typeof stored.salt !== 'string' || !/^(?:[a-f\d]{2})+$/i.test(stored.salt))) ||
+        (stored.verifier !== undefined && (!stored.salt || typeof stored.verifier !== 'string' || !/^[a-f\d]{64}$/i.test(stored.verifier))) ||
+        (stored.claimedAt && !stored.verifier)) throw new Error();
   } catch {
-    // first run
+    if (existsSync(cfgPath)) throw new Error('辦公室設定檔 config.json 格式錯誤，已停止啟動並保留原檔。');
   }
-  const save = () => writeFileSync(cfgPath, JSON.stringify(stored, null, 2), { mode: 0o600 });
+  const before = JSON.stringify(stored);
+  const save = () => saveState(cfgPath, stored);
   if (!stored.secret) stored.secret = randomBytes(32).toString('hex');
   if (!stored.salt) stored.salt = randomBytes(16).toString('hex');
   const salt = Buffer.from(stored.salt, 'hex');
@@ -411,7 +428,7 @@ export function loadConfig(argv: string[]): Config {
       delete stored.claimedAt;
     }
   }
-  save();
+  if (JSON.stringify(stored) !== before) save();
 
   let tls: Config['tls'];
   if (tlsCert || tlsKey) {

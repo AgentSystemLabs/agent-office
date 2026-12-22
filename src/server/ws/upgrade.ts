@@ -1,3 +1,4 @@
+import { nativeEnabled } from '../native/rpc.js';
 import type http from 'node:http';
 import type https from 'node:https';
 import type { Duplex } from 'node:stream';
@@ -34,7 +35,10 @@ export function acceptWebSockets(ctx: Ctx, server: http.Server | https.Server) {
       return;
     }
     const session = url.pathname === '/ws' && sameOrigin(req, cfg) ? auth.fromRequest(req) : undefined;
-    if (!session) return refuseUpgrade(socket);
+    // The dedicated local office exposes personal native sessions and their output on the floor.
+    // Check before welcome, snapshots, wakeAll and any board, meeting, queue or terminal actions.
+    if (!session || (nativeEnabled() && (req.socket.remoteAddress !== '127.0.0.1' ||
+        cfg.host !== '127.0.0.1' || !ctx.meOf(session.account?.id).admin))) return refuseUpgrade(socket);
     wss.handleUpgrade(req, socket, head, (ws) => onConnection(ctx, ws, url, session));
   });
 }

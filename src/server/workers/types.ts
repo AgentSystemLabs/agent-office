@@ -1,6 +1,7 @@
 // The shapes the workers' modules and the provider adapters (server/providers/) share.
 import type serialize from '@xterm/addon-serialize';
 import type { Run, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
+import type { NativeDesk } from '../native/desk.js';
 import type { DshSession } from '../dsh.js';
 import type { PromptSource } from '../prompts.js';
 import type { Pty } from '../ptys.js';
@@ -61,6 +62,11 @@ export interface Worker {
    * same headless terminal the other providers mirror a process into (see dsh.ts).
    */
   dsh?: DshSession;
+  native?: NativeDesk;
+  /** Persist the release decision before asking the daemon to relinquish the thread. */
+  releasing?: boolean;
+  /** Pending input survives a restart without becoming an implicit approval. */
+  nativeQueue?: string[];
   term?: HeadlessTerminal;
   ser?: InstanceType<typeof serialize.SerializeAddon>;
   /** The screen so far, for a browser opening the terminal (see screen.ts). */
@@ -104,7 +110,7 @@ export interface Worker {
 }
 
 export interface WorkerEvents {
-  update(info: WorkerInfo): void;
+  update(info: WorkerInfo, profileOnly?: boolean): void;
   /** It's gone (sent home), and what it was as it went. */
   remove(workerId: string, info?: WorkerInfo): void;
   data(workerId: string, data: string, viewers: string[]): void;
@@ -158,6 +164,8 @@ export interface WorkerHandle<S = unknown> {
  * project, its workers, and what they all do to one. Narrow on purpose: they never import the manager.
  */
 export interface WorkerContext {
+  /** Loopback origin of the office's internal tool server. */
+  readonly officeUrl?: string;
   /** The floor's project checkout. */
   readonly dir: string;
   /** Git plumbing for it. */
@@ -171,7 +179,7 @@ export interface WorkerContext {
   /** Tells everyone how `w` is doing now. */
   emit(w: Worker): void;
   /** Saves every worker (workers.json). */
-  persist(): void;
+  persist(): boolean | void;
   setStatus(w: Worker, status: WorkerStatus): void;
   /** Starts a worker that isn't running again (see WorkerManager.resume). */
   resume(id: string, prompt?: string): string | undefined;

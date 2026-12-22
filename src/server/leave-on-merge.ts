@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GhPull, LeaveOnMergeState, QueueTask, WorkerInfo } from '../shared/protocol.js';
 import { DESK_BY_ID } from '../shared/layout.js';
-import { isBusy, workerPr, type WorkerPr } from '../shared/status.js';
+import { isBusy, needsRecovery, workerPr, type WorkerPr } from '../shared/status.js';
 
 /**
  * Whether a worker whose pull request merged goes home by itself, picked in ⚙️ Settings by anyone
@@ -91,6 +91,7 @@ export function notLeaving(w: WorkerInfo): string | undefined {
   if (w.meeting) return 'at the meeting table';
   if (DESK_BY_ID.get(w.deskId)?.station) return 'a board agent';
   if (isBusy(w.status)) return w.status === 'needs_input' ? 'waiting on someone' : 'still working';
+  if (needsRecovery(w)) return 'session handoff or recovery pending';
   if (w.prOpening) return 'opening a pull request';
   if (w.viewers.length) return `${w.viewers.join(', ')} ${w.viewers.length === 1 ? 'has' : 'have'} its terminal open`;
   return undefined;

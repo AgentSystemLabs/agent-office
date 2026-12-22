@@ -132,6 +132,7 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
       floors.set(def.id, floor);
       return floor;
     } catch (err) {
+      if (process.env.AGENT_OFFICE_LOCAL_ONLY === '1' && ctx.building.isLocal(def.id)) throw err;
       console.error(`agent-office: couldn't open the ${def.name} floor: ${(err as Error).message}`);
       return undefined;
     }

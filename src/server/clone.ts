@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { CloneProgress } from '../shared/protocol.js';
@@ -132,7 +132,7 @@ export class CloneRun {
    * being written, so it goes on like any other. Undefined if that process is gone (or isn't a clone).
    */
   static adopt(pid: number, log: string, opts: CloneRunOptions = {}): CloneRun | undefined {
-    if (!GROUPS || !alive(pid) || !isClone(pid)) return undefined;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !alive(pid) || !isClone(pid)) return undefined;
     return new CloneRun(pid, log, undefined, opts);
   }
 
@@ -242,7 +242,14 @@ function alive(pid: number): boolean {
 /** The process is a `gh repo clone` (the pid wasn't handed to something else since). */
 function isClone(pid: number): boolean {
   try {
-    return /\brepo clone\b/.test(execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }));
+    const options: ExecFileSyncOptionsWithStringEncoding = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true };
+    if (process.platform === 'win32') {
+      const check = '$p=Get-CimInstance Win32_Process -Filter \'ProcessId = ' + pid + '\'; '
+        + 'if ($p.Name -eq \'gh.exe\' -and $p.CommandLine -match \'(?:^|\\s)repo\\s+clone(?:\\s|$)\') { Write-Output yes }';
+      const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      return execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', check], options).trim() === 'yes';
+    }
+    return /\brepo clone\b/.test(execFileSync('ps', ['-o', 'command=', '-p', String(pid)], options));
   } catch {
     return false;
   }

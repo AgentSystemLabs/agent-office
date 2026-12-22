@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Usage } from '../shared/protocol.js';
+import { isAgentEffort, isValidCodexModel, type AgentEffort } from '../shared/providers.js';
 
 const TAIL_BYTES = 4 * 1024 * 1024;
 const HEADER_BYTES = 1024 * 1024;
@@ -28,7 +29,11 @@ export function codexTokenUsage(value: unknown): Usage | undefined {
  */
 export class CodexUsageReader {
   private stamp = '';
+  /** Valid for the most recent read only. Position disambiguates repeated model switches. */
+  context?: { model: string; effort?: AgentEffort; turnId?: string; position: number };
+  end?: { turnId: string; status: 'done' | 'failed' | 'cancelled' };
   read(file: string, sessionId: string, home: string): Usage | undefined {
+    this.context = this.end = undefined;
     let fd: number | undefined;
     try {
       if (!path.isAbsolute(file) || !/^[a-zA-Z0-9-]{1,160}$/.test(sessionId)) return;
@@ -51,20 +56,40 @@ export class CodexUsageReader {
       const start = Math.max(0, stat.size - TAIL_BYTES);
       const tail = Buffer.alloc(stat.size - start);
       const bytes = readSync(fd, tail, 0, tail.length, start);
-      const text = tail.subarray(0, bytes).toString('utf8');
-      const lines = text.split('\n');
-      lines.pop(); // A final partial line is retried after the next append.
-      if (start) lines.shift();
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (!lines[i].includes('"token_count"')) continue;
+      const buf = tail.subarray(0, bytes);
+      let usage: Usage | undefined;
+      // Read complete records backwards. An incomplete final line is retried after the next append.
+      for (let end = buf.lastIndexOf(10); end > 0;) {
+        const prev = buf.lastIndexOf(10, end - 1);
+        if (prev < 0 && start) break;
+        const line = buf.toString('utf8', prev + 1, end);
+        end = prev;
+        if (!/"(?:token_count|turn_context|thread_settings_applied|task_complete|turn_complete|turn_aborted|turn_failed)"/.test(line)) continue;
         let row;
-        try { row = JSON.parse(lines[i]); } catch { continue; }
-        if (row.type !== 'event_msg' || row.payload?.type !== 'token_count') continue;
-        const usage = codexTokenUsage(row.payload.info?.total_token_usage);
-        if (!usage) continue;
-        this.stamp = stamp;
-        return usage;
+        try { row = JSON.parse(line); } catch { continue; }
+        const p = row?.payload;
+        if (!p || p.agent_id || p.agent_type) continue;
+        const event = row.type === 'event_msg' ? p.type : undefined;
+        const turnId = typeof p.turn_id === 'string' && p.turn_id.length <= 160 ? p.turn_id : undefined;
+        if (!usage && event === 'token_count') usage = codexTokenUsage(p.info?.total_token_usage);
+        if (!this.end && turnId) {
+          if (event === 'turn_aborted') this.end = { turnId, status: 'cancelled' };
+          else if (event === 'turn_failed' || event === 'turn_complete' || event === 'task_complete') {
+            this.end = { turnId, status: event === 'turn_failed' || p.error != null ? 'failed' : 'done' };
+          }
+        }
+        if (!this.context) {
+          const settings = event === 'thread_settings_applied' && (!p.thread_id || p.thread_id === sessionId);
+          const c = settings ? p.thread_settings : row.type === 'turn_context' ? p : undefined;
+          if (isValidCodexModel(c?.model)) {
+            const level = c.reasoning_effort ?? c.effort;
+            this.context = { model: c.model, effort: isAgentEffort(level) ? level : undefined, turnId, position: start + prev + 1 };
+          }
+        }
+        if (usage && this.context && this.end) break;
       }
+      this.stamp = stamp;
+      return usage;
     } catch {
       // No data is preferable to exposing malformed, mismatched, or inaccessible files.
     } finally {

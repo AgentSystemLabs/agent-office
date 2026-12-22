@@ -2,6 +2,7 @@
 // worker manager never asks which provider a worker runs. What the windows show about each (names,
 // models, efforts, spend) is the shared table in shared/providers.ts.
 import type { AgentProvider } from '../../shared/providers.js';
+import type { WorkerStatus } from '../../shared/protocol.js';
 import type { StationKind } from '../../shared/layout.js';
 import type { WorkerHandle } from '../workers/types.js';
 
@@ -91,6 +92,10 @@ export interface ProviderAdapter<S = undefined, P = undefined> {
    * 12s in, its desk shows this and needs a human. Without it, it's idle as soon as it runs.
    */
   bootHint?: string;
+  /** Silent hooks alone aren't proof that someone is being asked a question. */
+  optionalTracking?: boolean;
+  /** An automatic paste followed by Enter could answer an approval or login prompt. */
+  canPaste?(status: WorkerStatus): boolean;
   /** A terminal title that's only its own name, not worth showing on its card. */
   titleNoise?: RegExp;
   /** Resuming a conversation it no longer has exits before it ever starts: a fresh one is started instead. */

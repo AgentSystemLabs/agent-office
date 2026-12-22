@@ -1,3 +1,5 @@
+import { ui as localText } from './language';
+import { isCodexEnvironment } from '../../shared/providers';
 import { fmtCost, fmtTokens, tokensOf, type AgentProvider, type Usage } from '../../shared/protocol';
 import { store } from '../state';
 import { $, h } from './dom';
@@ -6,46 +8,46 @@ import { providerUsageState, providerUsageTracked, resolvedProvider } from './pr
 export { fmtCost, fmtTokens, tokensOf };
 
 function displayedCost(u: Usage): string {
-  return u.costKnown === false ? 'cost unavailable' : fmtCost(u.cost);
+  return u.costKnown === false ? localText('cost unavailable') : fmtCost(u.cost);
 }
 
 /** e.g. "$0.42 · 38k tokens"; OpenCode's amount is explicitly an estimate. */
 export function usageLabel(u: Usage, provider: AgentProvider = 'claude'): string {
-  const money = provider === 'codex' && u.costKnown !== true
-    ? 'cost unavailable'
+  const money = (provider === 'codex' || isCodexEnvironment(provider)) && u.costKnown !== true
+    ? localText('cost unavailable')
     : u.costKnown === false
-      ? 'cost unavailable'
-      : `${fmtCost(u.cost)}${provider === 'opencode' ? ' reported' : ''}`;
+      ? localText('cost unavailable')
+      : `${fmtCost(u.cost)}${provider === 'opencode' ? localText(' reported') : ''}`;
   // DeepSeek Harness reports what is in the context window, not a token split.
   if (provider === 'dsh') {
     const window = u.contextSize !== undefined ? ` / ${fmtTokens(u.contextSize)}` : '';
     const spend = u.costKnown === true ? `${fmtCost(u.cost)} · ` : '';
-    return `${u.incomplete ? 'Partial: ' : ''}${spend}${fmtTokens(tokensOf(u))}${window} context`;
+    return localText`${u.incomplete ? 'Partial: ' : ''}${spend}${fmtTokens(tokensOf(u))}${window} context`;
   }
-  return `${u.incomplete ? "Partial: " : ""}${money} · ${fmtTokens(tokensOf(u))} tokens`;
+  return localText`${u.incomplete ? "Partial: " : ""}${money} · ${fmtTokens(tokensOf(u))} tokens`;
 }
 
 /** The breakdown behind a figure, for a tooltip. */
 export function usageTitle(u: Usage, provider: AgentProvider = 'claude'): string {
-  const money = provider === 'codex' && u.costKnown !== true ? 'cost unavailable' : u.costKnown === false ? 'cost unavailable' : fmtCost(u.cost);
-  const calls = provider === 'codex' || u.callsKnown === false
-    ? 'API call count unavailable'
+  const money = (provider === 'codex' || isCodexEnvironment(provider)) && u.costKnown !== true ? localText('cost unavailable') : u.costKnown === false ? localText('cost unavailable') : fmtCost(u.cost);
+  const calls = (provider === 'codex' || isCodexEnvironment(provider)) || u.callsKnown === false
+    ? localText('API call count unavailable')
     : provider === 'opencode'
-      ? `${u.calls} reported call${u.calls === 1 ? '' : 's'}`
-      : `${u.calls} API call${u.calls === 1 ? '' : 's'}`;
-  const dshContext = u.contextSize !== undefined ? `${fmtTokens(tokensOf(u))} of ${fmtTokens(u.contextSize)} context tokens` : `${fmtTokens(tokensOf(u))} context tokens`;
+      ? localText`${u.calls} reported call${u.calls === 1 ? '' : 's'}`
+      : localText`${u.calls} API call${u.calls === 1 ? '' : 's'}`;
+  const dshContext = u.contextSize !== undefined ? localText`${fmtTokens(tokensOf(u))} of ${fmtTokens(u.contextSize)} context tokens` : localText`${fmtTokens(tokensOf(u))} context tokens`;
   return [
-    ...(u.incomplete ? ['Partial metrics: some session history is still loading or unavailable.'] : []),
-    provider === 'codex'
-      ? `Codex root-session metrics; subagent usage is not included; ${money}; ${calls}`
+    ...(u.incomplete ? [localText('Partial metrics: some session history is still loading or unavailable.')] : []),
+    (provider === 'codex' || isCodexEnvironment(provider))
+      ? localText`Codex root-session metrics; subagent usage is not included; ${money}; ${calls}`
       : provider === 'opencode'
-        ? `OpenCode reported estimate ${money}; model/provider estimate, not billing; ${calls}`
+        ? localText`OpenCode reported estimate ${money}; model/provider estimate, not billing; ${calls}`
         : provider === 'dsh'
-          ? `DeepSeek Harness context usage from ACP: ${dshContext}; session cost ${u.costKnown === true ? money : 'unavailable'}; ${calls}`
-          : `${money} over ${calls}`,
-    `input ${fmtTokens(u.input)} · output ${fmtTokens(u.output)}`,
-    `reasoning ${fmtTokens(u.reasoning ?? 0)}`,
-    `cache write ${fmtTokens(u.cacheWrite)} · cache read ${fmtTokens(u.cacheRead)}`,
+          ? localText`DeepSeek Harness context usage from ACP: ${dshContext}; session cost ${u.costKnown === true ? money : localText('unavailable')}; ${calls}`
+          : localText`${money} over ${calls}`,
+    localText`input ${fmtTokens(u.input)} · output ${fmtTokens(u.output)}`,
+    localText`reasoning ${fmtTokens(u.reasoning ?? 0)}`,
+    localText`cache write ${fmtTokens(u.cacheWrite)} · cache read ${fmtTokens(u.cacheRead)}`,
   ].join('\n');
 }
 
@@ -111,9 +113,9 @@ export function renderUsage() {
       if (w.usage.costKnown === false) currentOpenCodeCostUnknown = true;
       else currentOpenCodeCost += w.usage.cost;
     }
-    if (provider === 'codex') {
+    if (provider === 'codex' || isCodexEnvironment(provider)) {
       if (!w.usage) {
-        codexWaiting = true;
+        if (['starting', 'working', 'needs_input'].includes(w.status)) codexWaiting = true;
         continue;
       }
       currentCodexReports++;
@@ -144,7 +146,7 @@ export function renderUsage() {
   }
   const head = $('workers-cost');
   head.textContent = now > 0 ? fmtCost(now) : '';
-  head.title = 'Current desks: tracked Claude Code costs plus reported OpenCode and DeepSeek Harness estimates; Codex root-session tokens appear below; sessions with unavailable cost or partial history are excluded.';
+  head.title = localText('Current desks: tracked Claude Code costs plus reported OpenCode and DeepSeek Harness estimates; Codex root-session tokens appear below; sessions with unavailable cost or partial history are excluded.');
 
   const el = $('usage');
   const any = s.total.calls > 0 || s.budget !== undefined || untracked || currentOpenCodeReports > 0 || openCodeWaiting || currentCodexReports > 0 || codexWaiting || currentDshReports > 0 || dshWaiting;
@@ -158,54 +160,54 @@ export function renderUsage() {
       h(
         'div.row',
         {},
-        h('span', {}, '💸 Claude Code today'),
+        h('span', {}, localText('💸 Claude Code today')),
         h('b', { title: usageTitle(s.today, 'claude') }, displayedCost(s.today)),
-        s.budget !== undefined ? h('span.muted', {}, `of ${fmtCost(s.budget)}`) : h('span.muted', {}, `· ${fmtTokens(tokensOf(s.today))} tokens`),
+        s.budget !== undefined ? h('span.muted', {}, localText`of ${fmtCost(s.budget)}`) : h('span.muted', {}, localText`· ${fmtTokens(tokensOf(s.today))} tokens`),
       ),
     );
   }
   if (s.budget !== undefined) {
     const pct = Math.min(100, (s.today.cost / s.budget) * 100);
-    const state = over ? (s.pauseHiring ? 'Budget spent — no new hires until tomorrow' : 'Budget spent') : `${Math.round(pct)}% of today's budget`;
+    const state = over ? (s.pauseHiring ? localText('Budget spent — no new hires until tomorrow') : localText('Budget spent')) : localText`${Math.round(pct)}% of today's budget`;
     rows.push(h('div.budget', { class: over ? 'over' : pct >= 80 ? 'near' : '', title: state, role: 'progressbar', 'aria-valuenow': Math.round(pct) }, h('div.fill', { style: `width:${pct}%` })));
   }
-  if (s.total.calls > 0 || s.budget !== undefined) rows.push(h('div.row.muted', { title: usageTitle(s.total, 'claude') }, `Claude Code all time ${displayedCost(s.total)} · ${fmtTokens(tokensOf(s.total))} tokens`));
+  if (s.total.calls > 0 || s.budget !== undefined) rows.push(h('div.row.muted', { title: usageTitle(s.total, 'claude') }, localText`Claude Code all time ${displayedCost(s.total)} · ${fmtTokens(tokensOf(s.total))} tokens`));
   if (currentOpenCodeReports > 0) {
-    const amount = currentOpenCodeCostUnknown ? 'cost unavailable' : `${fmtCost(currentOpenCodeCost)} reported`;
+    const amount = currentOpenCodeCostUnknown ? localText('cost unavailable') : localText`${fmtCost(currentOpenCodeCost)} reported`;
     rows.push(
       h(
         'div.row.muted',
         {
           title: [
-            'OpenCode current-desk metrics are model/provider estimates, not billing.',
-            `input ${fmtTokens(currentOpenCodeInput)} · output ${fmtTokens(currentOpenCodeOutput)}`,
-            `reasoning ${fmtTokens(currentOpenCodeReasoning)}`,
-            `cache write ${fmtTokens(currentOpenCodeCacheWrite)} · cache read ${fmtTokens(currentOpenCodeCacheRead)}`,
+            localText('OpenCode current-desk metrics are model/provider estimates, not billing.'),
+            localText`input ${fmtTokens(currentOpenCodeInput)} · output ${fmtTokens(currentOpenCodeOutput)}`,
+            localText`reasoning ${fmtTokens(currentOpenCodeReasoning)}`,
+            localText`cache write ${fmtTokens(currentOpenCodeCacheWrite)} · cache read ${fmtTokens(currentOpenCodeCacheRead)}`,
           ].join('\n'),
         },
-        `OpenCode ${currentOpenCodeIncomplete ? "partial" : "current desks"} ${amount} · ${fmtTokens(currentOpenCodeTokens)} tokens`,
+        localText`OpenCode ${currentOpenCodeIncomplete ? localText("partial") : localText("current desks")} ${amount} · ${fmtTokens(currentOpenCodeTokens)} tokens`,
       ),
     );
   }
-  if (openCodeWaiting) rows.push(h('div.row.muted', { title: 'OpenCode usage appears after its first metrics report.' }, 'OpenCode metrics waiting for first report'));
+  if (openCodeWaiting) rows.push(h('div.row.muted', { title: localText('OpenCode usage appears after its first metrics report.') }, localText('OpenCode metrics waiting for first report')));
   if (currentCodexReports > 0) {
-    const amount = currentCodexCostUnknown ? 'cost unavailable' : fmtCost(currentCodexCost);
+    const amount = currentCodexCostUnknown ? localText('cost unavailable') : fmtCost(currentCodexCost);
     rows.push(
       h(
         'div.row.muted',
         {
           title: [
-            'Codex current-desk metrics cover the root session only; subagent usage is not included; cost is unavailable.',
-            `input ${fmtTokens(currentCodexInput)} · output ${fmtTokens(currentCodexOutput)}`,
-            `reasoning ${fmtTokens(currentCodexReasoning)}`,
-            `cache write ${fmtTokens(currentCodexCacheWrite)} · cache read ${fmtTokens(currentCodexCacheRead)}`,
+            localText('Codex current-desk metrics cover the root session only; subagent usage is not included; cost is unavailable.'),
+            localText`input ${fmtTokens(currentCodexInput)} · output ${fmtTokens(currentCodexOutput)}`,
+            localText`reasoning ${fmtTokens(currentCodexReasoning)}`,
+            localText`cache write ${fmtTokens(currentCodexCacheWrite)} · cache read ${fmtTokens(currentCodexCacheRead)}`,
           ].join('\n'),
         },
-        `Codex ${currentCodexIncomplete ? 'partial' : 'current desks'} ${amount} · ${fmtTokens(currentCodexTokens)} tokens`,
+        localText`Codex ${currentCodexIncomplete ? localText('partial') : localText('current desks')} ${amount} · ${fmtTokens(currentCodexTokens)} tokens`,
       ),
     );
   }
-  if (codexWaiting) rows.push(h('div.row.muted', { title: 'Codex usage appears after its first root-session metrics report; subagent usage is not included.' }, 'Codex metrics waiting for first report'));
+  if (codexWaiting) rows.push(h('div.row.muted', { title: localText('Codex usage appears after its first root-session metrics report; subagent usage is not included.') }, localText('Codex usage unavailable')));
   if (currentDshReports > 0) {
     const context = currentDshContext > 0 ? ` / ${fmtTokens(currentDshContext)}` : '';
     const spend = currentDshCostKnown ? `${fmtCost(currentDshCost)} · ` : '';
@@ -214,17 +216,17 @@ export function renderUsage() {
         'div.row.muted',
         {
           title: [
-            'DeepSeek Harness reports what is in each session\u2019s context window over ACP after a turn; cost appears only when the harness supplies it, and is never billing.',
-            `${currentDshReports} worker${currentDshReports === 1 ? '' : 's'} · ${fmtTokens(currentDshTokens)}${context} context tokens`,
+            localText('DeepSeek Harness reports what is in each session\u2019s context window over ACP after a turn; cost appears only when the harness supplies it, and is never billing.'),
+            localText`${currentDshReports} worker${currentDshReports === 1 ? '' : 's'} · ${fmtTokens(currentDshTokens)}${context} context tokens`,
           ].join('\n'),
         },
-        `DeepSeek Harness current desks ${spend}${fmtTokens(currentDshTokens)}${context} context`,
+        localText`DeepSeek Harness current desks ${spend}${fmtTokens(currentDshTokens)}${context} context`,
       ),
     );
   }
-  if (dshWaiting) rows.push(h('div.row.muted', { title: 'DeepSeek Harness usage appears after its first ACP usage update.' }, 'DeepSeek Harness metrics waiting for first report'));
+  if (dshWaiting) rows.push(h('div.row.muted', { title: localText('DeepSeek Harness usage appears after its first ACP usage update.') }, localText('DeepSeek Harness metrics waiting for first report')));
   if (untracked) {
-    rows.push(h('div.row.muted', { title: 'Custom provider usage is not reported by the office.' }, 'Custom usage untracked · budget and totals cover Claude Code only'));
+    rows.push(h('div.row.muted', { title: localText('Custom provider usage is not reported by the office.') }, localText('Custom usage untracked · budget and totals cover Claude Code only')));
   }
   el.replaceChildren(...rows);
 }

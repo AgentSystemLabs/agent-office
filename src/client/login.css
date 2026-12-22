@@ -9,6 +9,8 @@ body {
 }
 .card { width: min(380px, 100%); background: var(--card); border: 3px solid var(--border); border-radius: 22px; padding: 28px; box-shadow: 0 8px 0 var(--border); text-align: center; }
 .logo { display: grid; place-items: center; }
+.card { position: relative; }
+.access-language { position: absolute; right: 14px; top: 14px; color: var(--ink); background: var(--card); }
 h1 { margin: 8px 0 4px; font-size: 28px; }
 .sub { margin: 0 0 20px; color: var(--muted); }
 label { display: block; text-align: left; font-weight: 700; font-size: 14px; }

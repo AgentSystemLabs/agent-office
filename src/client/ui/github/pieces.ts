@@ -1,3 +1,4 @@
+import { ui as localText, zh } from '../language';
 import type { GhComment } from '../../../shared/protocol';
 import { AVATAR_COLORS } from '../../state';
 import { h, timeAgo } from '../dom';
@@ -12,15 +13,15 @@ export function avatar(name: string) {
 }
 
 export function when(iso: string, url?: string) {
-  const title = iso ? new Date(iso).toLocaleString() : '';
+  const title = iso ? new Date(iso).toLocaleString(zh() ? "zh-TW" : "en") : '';
   return url ? h('a.when', { href: url, target: '_blank', rel: 'noopener noreferrer', title }, timeAgo(iso)) : h('span.when', { title }, timeAgo(iso));
 }
 
 export const REVIEW_BADGE: Record<string, [string, string]> = {
-  APPROVED: ['✅ approved', 'ok'],
-  CHANGES_REQUESTED: ['🛠 requested changes', 'bad'],
-  COMMENTED: ['💬 reviewed', ''],
-  DISMISSED: ['review dismissed', 'muted'],
+  APPROVED: [localText('✅ approved'), 'ok'],
+  CHANGES_REQUESTED: [localText('🛠 requested changes'), 'bad'],
+  COMMENTED: [localText('💬 reviewed'), ''],
+  DISMISSED: [localText('review dismissed'), 'muted'],
 };
 
 export function commentCard(c: GhComment, itemUrl: string, verb: string, badge?: [string, string]) {
@@ -42,11 +43,11 @@ export function spinnerRow(text: string) {
 }
 
 export function errorBox(text: string, retry?: () => void) {
-  return h('div.gh-error', {}, `Couldn't load from GitHub: ${text}`, retry ? h('button.btn', { type: 'button', onclick: retry }, 'Try again') : null);
+  return h('div.gh-error', {}, localText`Couldn't load from GitHub: ${text}`, retry ? h('button.btn', { type: 'button', onclick: retry }, localText('Try again')) : null);
 }
 
 export function stateOf(it: { state: string; isDraft?: boolean }): [string, string] {
-  if (it.state === 'MERGED') return ['merged', 'merged'];
-  if (it.state === 'CLOSED') return ['closed', 'offline'];
-  return it.isDraft ? ['draft', 'idle'] : ['open', 'working'];
+  if (it.state === 'MERGED') return [localText('merged'), 'merged'];
+  if (it.state === 'CLOSED') return [localText('closed'), 'offline'];
+  return it.isDraft ? [localText('draft'), 'idle'] : [localText('open'), 'working'];
 }

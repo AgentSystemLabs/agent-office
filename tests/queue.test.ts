@@ -42,7 +42,7 @@ function fixture(defaultProvider: AgentProvider = 'claude') {
     queues.push(queue);
     return queue;
   };
-  return { dir, workers, open, emptied: () => emptied, close() { queues.forEach((q) => q.shutdown()); rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, workers, manager, open, emptied: () => emptied, close() { queues.forEach((q) => q.shutdown()); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('queue seats the selected provider and preserves it through completion and retry', (t) => {
@@ -56,6 +56,28 @@ test('queue seats the selected provider and preserves it through completion and 
   assert.equal(q.state().tasks[0].outcome, 'done');
   q.retry(q.state().tasks[0].id);
   assert.equal(f.workers[1].provider, 'opencode');
+});
+
+test('untracked and pending approvals keep a queue slot, failed and cancelled turns release it without success', (t) => {
+  const f = fixture('codex-plus'); t.after(() => f.close());
+  const q = f.open();
+  q.setLimit(1);
+  q.add('A', 'tester'); q.add('B', 'tester');
+  for (const status of ['untracked', 'idle', 'working', 'needs_input'] as const) {
+    f.workers[0].status = status;
+    q.onWorker(f.workers[0]);
+    assert.equal(f.workers.length, 1);
+    assert.equal(q.state().tasks[0].status, 'running');
+  }
+  f.workers[0].status = 'failed';
+  q.onWorker(f.workers[0]);
+  assert.equal(f.workers.length, 2);
+  f.workers[1].status = 'cancelled';
+  q.onWorker(f.workers[1]);
+  assert.deepEqual(q.state().tasks.map(t => t.outcome), ['failed', 'cancelled']);
+  assert.equal(f.emptied(), 0);
+  q.shutdown();
+  assert.deepEqual(f.open().state().tasks.map(t => t.outcome), ['failed', 'cancelled']);
 });
 
 test('queued provider survives restart even when the configured default differs', (t) => {
@@ -421,4 +443,24 @@ test("a queue worker that switches to a branch of its own takes its task's branc
     headRefName: 'fix-login', baseRefName: 'main', createdAt: new Date().toISOString(), updatedAt: '', additions: 0, deletions: 0, checks: 'none', body: '', closes: [],
   }]);
   assert.equal(q.state().tasks[0].pr?.number, 242);
+});
+
+test('a failed dismissal never makes the queue start another worker in the same seat', t => {
+  const f = fixture(); t.after(() => f.close());
+  const queue = f.open(() => 1 - f.workers.length);
+  queue.add('one', 'Tester');
+  const first = f.workers[0];
+  first.status = 'done';
+  queue.onWorker(first);
+  const kill = f.manager.kill;
+  f.manager.kill = async () => ({error:'disk'});
+  queue.add('two', 'Tester');
+  assert.equal(f.workers.length, 1);
+  assert.equal(f.workers[0], first);
+  assert.equal(queue.state().tasks.find(t => t.prompt === 'two')?.status, 'queued');
+  f.manager.kill = kill;
+  queue.pump();
+  assert.equal(f.workers.length, 1);
+  assert.notEqual(f.workers[0], first);
+  assert.equal(f.workers[0].prompt, 'two');
 });

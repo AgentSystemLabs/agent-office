@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import { levelRoute, type SendHomePlace, type SendHomeStep } from '../../../shared/maps';
 import type { Pt } from '../../../shared/nav';
@@ -10,7 +11,6 @@ import { lockUp } from './lockup';
 import { behind, pick, wrap, type Guard, type Sendoff, type SendoffSounds, type StepHost, type Walk } from './sendoff';
 import type { DeskView } from '../../world/types';
 import type { World } from '../../world/world';
-
 /*
  * Workers sent home on a map with a script for it (MapPlan.sendHome, see shared/maps/dungeon.ts),
  * acting its steps out one after another: the castle's Kingsguard runs up from the dungeon, the
@@ -37,7 +37,7 @@ const FEET = 0.07;
 const BEHIND = 0.8;
 /** The most escorts out at once: anyone else sent home meanwhile waits for one. */
 const GUARDS = 4;
-const FAREWELLS = ['😢 bye, everyone', '🥲 it was fun', '📦 welp', '😞 cleaning out my desk', '🥺 but my PR…'];
+const FAREWELLS = [localText('😢 bye, everyone'), localText('🥲 it was fun'), localText('📦 welp'), localText('😞 cleaning out my desk'), localText('🥺 but my PR…')];
 
 export class Sendoffs {
   private list: Sendoff[] = [];

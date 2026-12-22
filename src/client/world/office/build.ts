@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import type { WallRect } from '../../../shared/decor';
 import type { FloorPalette } from '../../../shared/floors';
@@ -105,7 +106,7 @@ export function buildOffice(): Office {
     doors,
     inTheWay: [],
     get: (key) => {
-      if (!(key in given)) throw new Error(`The office's ${key} isn't built yet: its fixture comes later in the plan`);
+      if (!(key in given)) throw new Error(localText`The office's ${key} isn't built yet: its fixture comes later in the plan`);
       return given[key]!;
     },
   };
@@ -120,7 +121,7 @@ export function buildOffice(): Office {
     if (built.colliders) colliders.push(...built.colliders);
     if (built.interactables) interactables.push(...built.interactables);
     for (const [key, value] of Object.entries(built.handle ?? {})) {
-      if (key in given) throw new Error(`Two of the office's fixtures give it ${key}`);
+      if (key in given) throw new Error(localText`Two of the office's fixtures give it ${key}`);
       Object.assign(given, { [key]: value });
     }
     if (built.update) updates.push(built.update);

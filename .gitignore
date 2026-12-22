@@ -4,4 +4,7 @@ dist
 *.log
 .DS_Store
 pw.txt
+.recovery-*/
 __pycache__/
+.work-recover/
+.live-office-*/

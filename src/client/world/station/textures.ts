@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import { toonUnique } from '../toon';
 import { shade } from './kit';
@@ -141,7 +142,7 @@ export function ceilingPanels(color: string): (g: CanvasRenderingContext2D) => v
   };
 }
 
-const READOUTS = ['ORBIT 412 KM', 'O₂ 98.6%', 'HULL OK', 'PRESSURE 101 kPa', 'SOLAR 84 kW', 'CREW ABOARD', 'AIRLOCK SEALED', 'COMMS LINKED', 'THRUST STANDBY', 'GRAVITY 1.0 G'];
+const READOUTS = [localText('ORBIT 412 KM'), localText('O₂ 98.6%'), localText('HULL OK'), localText('PRESSURE 101 kPa'), localText('SOLAR 84 kW'), localText('CREW ABOARD'), localText('AIRLOCK SEALED'), localText('COMMS LINKED'), localText('THRUST STANDBY'), localText('GRAVITY 1.0 G')];
 
 /**
  * A display's telemetry, `w` by `h` pixels: a graph, a row of bars, a dial and a few read-outs, in

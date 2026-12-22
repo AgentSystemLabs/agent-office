@@ -1,3 +1,4 @@
+import { ui as localText } from '../ui/language';
 /**
  * The registries every part of the office plugs into, instead of being wired by hand into the middle
  * of main.ts: what happens on each server message, who gets a key press, what runs each frame, what
@@ -194,7 +195,7 @@ export class Ticks {
   private readonly phases = new Map<TickPhase, List<TickEntry>>();
 
   add(phase: TickPhase, fn: (f: Frame) => void): Off {
-    if (!TICK_PHASES.includes(phase)) throw new Error(`No such frame phase: ${phase}`);
+    if (!TICK_PHASES.includes(phase)) throw new Error(localText`No such frame phase: ${phase}`);
     return listAt(this.phases, phase).add({ fn });
   }
 
@@ -242,7 +243,7 @@ export class Activities<Why extends string = string, E = unknown, El = unknown> 
   constructor(private readonly order: readonly string[] = []) {}
 
   add(a: Activity<Why, E, El>): Off {
-    if (this.added.some((x) => x.id === a.id)) throw new Error(`Activity ${a.id} is already registered`);
+    if (this.added.some((x) => x.id === a.id)) throw new Error(localText`Activity ${a.id} is already registered`);
     this.added = [...this.added, a];
     this.sort();
     return () => {
@@ -401,7 +402,7 @@ export class Interactions<T extends InteractionTypes> {
   private readonly defs = new Map<T['it']['kind'], InteractionDef<T>>();
 
   define(kind: T['it']['kind'], def: InteractionDef<T>): Off {
-    if (this.defs.has(kind)) throw new Error(`Interaction ${kind} is already defined`);
+    if (this.defs.has(kind)) throw new Error(localText`Interaction ${kind} is already defined`);
     this.defs.set(kind, def);
     return () => {
       if (this.defs.get(kind) === def) this.defs.delete(kind);
@@ -410,7 +411,7 @@ export class Interactions<T extends InteractionTypes> {
 
   private def(kind: T['it']['kind']): InteractionDef<T> {
     const d = this.defs.get(kind);
-    if (!d) throw new Error(`No interaction is defined for ${kind}`);
+    if (!d) throw new Error(localText`No interaction is defined for ${kind}`);
     return d;
   }
 

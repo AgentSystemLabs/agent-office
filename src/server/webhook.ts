@@ -95,6 +95,8 @@ export class Webhook {
 
   /** Called with every worker update. */
   onWorker(w: WorkerInfo) {
+    // A personal Codex thread and its native review must never be forwarded to a team channel.
+    if (w.native) return;
     const prev = this.latest.get(w.id);
     this.latest.set(w.id, w);
     if (w.kind !== 'agent' || !prev || prev.status === w.status) return;

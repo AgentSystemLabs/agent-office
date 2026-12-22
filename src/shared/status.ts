@@ -9,7 +9,13 @@ export function isAsleep(status: WorkerStatus): boolean {
 
 /** In the middle of a turn: booting, working, or waiting on an answer. */
 export function isBusy(status: WorkerStatus): boolean {
-  return status === 'starting' || status === 'working' || status === 'needs_input';
+  return status === 'starting' || status === 'untracked' || status === 'working' || status === 'needs_input';
+}
+
+/** A seat being handed off or awaiting recovery is not free for automatic cleanup. */
+export function needsRecovery(w: WorkerInfo): boolean {
+  const n = w.native;
+  return !!n && !!(n.phase !== 'connected' || n.interrupted || n.uncertain || n.changing || n.paused || n.queued || n.pending);
 }
 
 /**

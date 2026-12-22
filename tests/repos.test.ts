@@ -1,7 +1,8 @@
 import test from 'node:test';
+import { fixtureCommand, removeFixtureAfterSuite } from './support/fixture-command.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Changes } from '../src/server/changes.js';
@@ -86,13 +87,13 @@ interface Fixture {
 
 function fixture(t: { after(fn: () => void): void }): Fixture {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'agent-office-repos-')));
+  removeFixtureAfterSuite(root);
   const bin = path.join(root, 'bin');
   mkdirSync(bin);
-  const agent = path.join(bin, 'fake-agent');
-  writeFileSync(agent, fakeAgent, { mode: 0o755 });
-  writeFileSync(path.join(bin, 'gh'), fakeGh, { mode: 0o755 });
+  const agent = fixtureCommand(path.join(bin, 'fake-agent'), fakeAgent);
+  fixtureCommand(path.join(bin, 'gh'), fakeGh);
   // The task namer asks `claude -p`: not the real one.
-  writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fixtureCommand(path.join(bin, 'claude'), 'process.exit(0);');
   const log = path.join(root, 'starts.jsonl');
   writeFileSync(log, '');
   const ghState = path.join(root, 'gh.json');
@@ -105,7 +106,6 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    rmSync(root, { recursive: true, force: true });
   });
   return {
     root,

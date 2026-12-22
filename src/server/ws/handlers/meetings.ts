@@ -27,7 +27,7 @@ export const meetingHandlers = {
       pr: count(msg.pr),
       issue: count(msg.issue),
       rounds: count(msg.rounds),
-      provider: msg.provider,
+      provider: msg.provider, permission: msg.permission,
       model: msg.model === undefined ? undefined : str(msg.model, OPEN_CODE_MODEL_MAX + 1),
       effort: isAgentEffort(msg.effort) ? msg.effort : undefined,
     };

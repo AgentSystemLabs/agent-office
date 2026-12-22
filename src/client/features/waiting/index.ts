@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 /**
  * Who's waiting on you: N (and the count in the Workers panel) takes you to each in turn, and the
  * compass points to the ones you can't see. Also going to a worker's desk, opening its terminal
@@ -34,12 +35,12 @@ export function installWaiting(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'wo
     nextToast?.remove();
     if (!w || !goToWorker(w.id)) {
       const other = store.floors.find((f) => f.id !== store.floor && f.waiting > 0);
-      nextToast = toast(other ? `🛗 Nobody's waiting on this floor. ${other.waiting} on the ${other.name} floor: take the elevator` : '👍 Nobody is waiting on you');
+      nextToast = toast(other ? localText`🛗 Nobody's waiting on this floor. ${other.waiting} on the ${other.name} floor: take the elevator` : localText('👍 Nobody is waiting on you'));
       return;
     }
     const waiting = waitingInOrder(store.workers.values());
-    const of = waiting.length > 1 ? ` (${waiting.findIndex((x) => x.id === w.id) + 1} of ${waiting.length})` : '';
-    nextToast = toast(`${w.status === 'needs_input' ? `🙋 ${w.name} needs you` : `✅ ${w.name} is done`}${of}. E opens its terminal`);
+    const of = waiting.length > 1 ? localText` (${waiting.findIndex((x) => x.id === w.id) + 1} of ${waiting.length})` : '';
+    nextToast = toast(localText`${w.status === 'needs_input' ? localText`🙋 ${w.name} needs you` : localText`✅ ${w.name} is done`}${of}. E opens its terminal`);
   }
 
   /** Puts you behind worker `id`, looking over its shoulder, with any window closed. False when there's no getting there (you're between floors, or it's gone). */
@@ -115,7 +116,7 @@ export function installWaiting(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'wo
     if (!w) return;
     const { actions } = parts;
     if (w.lost) return actions.fixLostWorktree(w);
-    if (isAsleep(w.status)) actions.resumeWorker(w);
+    if (!w.native && isAsleep(w.status)) actions.resumeWorker(w);
     openTerminal(net, id, () => openWorkerChanges(id), find);
   }
 

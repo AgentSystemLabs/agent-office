@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from '../office/context.js';
 import { readBody, send } from '../http/util.js';
+import { officeTeam } from './team.js';
 import { officeQueue } from './office-queue.js';
 import { officeWorkers } from './office-workers.js';
 import { providerHook } from '../providers/index.js';
@@ -19,6 +20,7 @@ export async function startHookServer(ctx: Ctx): Promise<{ hookServer: http.Serv
     } catch {
       return send(res, 400, {});
     }
+    if (url.pathname === '/office/team') return officeTeam(ctx, req, res, url);
     if (url.pathname === '/office/queue') return officeQueue(ctx, req, res, url);
     if (url.pathname === '/office/workers' || url.pathname.startsWith('/office/workers/')) return officeWorkers(ctx, req, res, url);
     // Each provider with hooks has its route, /hooks/<provider> (see providers/).

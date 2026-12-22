@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import * as THREE from 'three';
 import { DESKS, DESK_SIZE, FLOOR, SLAB, WALL_HEIGHT, WALL_T, WING, WING_DESKS, deskSeat, wingMinZ, wingRowZ } from '../../../shared/layout';
 import type { NightParts } from '../outside';
@@ -53,9 +54,9 @@ function paintGrowSign(c: HTMLCanvasElement, level: number) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = '800 88px Nunito, ui-rounded, system-ui, sans-serif';
-  g.fillText(full ? '🏢 As big as it gets' : '🚧 Room to grow', w / 2, h * 0.4);
+  g.fillText(full ? localText('🏢 As big as it gets') : localText('🚧 Room to grow'), w / 2, h * 0.4);
   g.font = '700 46px Nunito, ui-rounded, system-ui, sans-serif';
-  g.fillText(full ? 'The back office is built all the way out' : level ? 'Press E to go back another row: 2 more desks' : 'Press E to knock through: 2 more desks', w / 2, h * 0.68);
+  g.fillText(full ? localText('The back office is built all the way out') : level ? localText('Press E to go back another row: 2 more desks') : localText('Press E to knock through: 2 more desks'), w / 2, h * 0.68);
 }
 
 /**

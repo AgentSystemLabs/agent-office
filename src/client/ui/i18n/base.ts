@@ -1,0 +1,16 @@
+export const base: Record<string, string> = {
+  'No reasoning': '不使用推理', Minimal: '最低', Persistent: '持續推理', untracked: '未追蹤', failed: '失敗', cancelled: '已取消', exited: '已結束',
+  'Default (Codex settings)': '預設（沿用 Codex 設定）', 'Use a Codex model id without whitespace (up to 128 characters).': '請輸入不含空白的模型 ID，最多 128 個字元。',
+  'Loading the office': '正在載入辦公室', Office: '辦公室', Workers: '員工', 'In the office': '辦公室成員',
+  Spend: '用量', Settings: '設定', You: '個人', 'Sound & voice': '音效與語音', Notifications: '通知', Building: '大樓',
+  Worker: '員工', Model: '模型', Effort: '推理強度', Default: '預設', Low: '低', Medium: '中', High: '高', 'Extra high': '特高', Max: '最高', Ultra: '極高',
+  starting: '啟動中', STARTING: '啟動中', idle: '閒置', ready: '就緒', working: '工作中', WORKING: '工作中', 'needs input': '等待回覆', 'needs input ✋': '等待回覆 ✋', done: '已完成', stopped: '已停止', asleep: '休眠中', offline: '離線',
+  Hide: '隱藏', Show: '顯示', Edit: '編輯', Cancel: '取消', Save: '儲存', Close: '關閉', Mute: '靜音', Unmute: '取消靜音', Muted: '已靜音', On: '開啟', Off: '關閉',
+  'Open mic': '開放麥克風', 'Push to talk': '按住通話', 'Camera view': '視角', 'First person': '第一人稱', 'Third person': '第三人稱', 'Holiday theme': '節慶主題', 'By the calendar': '依照日曆', Christmas: '聖誕節', Halloween: '萬聖節',
+  Task: '工作任務', Prompt: '工作指示', Provider: '供應商', Hire: '雇用', 'Hire worker': '雇用員工', 'Send home': '請員工離開', Worktree: '獨立工作目錄', Project: '專案', Repository: '程式庫', Name: '名稱', Password: '密碼',
+  'Use the default': '使用預設值', 'Sign out': '登出', Help: '說明', Search: '搜尋', Queue: '工作佇列', People: '成員', 'Claude limits': 'Claude 使用限額', Chat: '聊天', 'Floor details': '樓層資訊', Menu: '選單', Send: '送出', 'Add to queue': '加入佇列', 'Task queue': '工作佇列', Terminal: '終端機', Changes: '變更', Dictate: '語音輸入',
+  'What should the worker do?': '請輸入員工的工作任務', 'Send to': '送給', 'The worker is told first': '先說明工作背景', 'New worker': '新員工', 'Just you': '僅您使用', 'This floor': '此樓層', Everyone: '全體成員',
+  'Work in its own git worktree & branch': '在獨立 Git worktree 和分支中工作', 'Office sounds volume': '辦公室音效音量', 'Jukebox volume': '音樂機音量', 'When a worker needs you': '員工需要您幫忙時', 'Ring once': '響鈴一次', 'Keep reminding me': '持續提醒',
+  'Review Office hooks in /hooks to enable tracking. Codex reports root-session tokens; subagents are excluded and cost is unavailable.': '請在 Codex 終端機輸入 /hooks，逐項檢查並授權辦公室 Hook，才能追蹤工作狀態。Hook 只回報本機辦公室需要的事件，不會替您核准權限。用量統計包含主要會話，不含子代理，且無法顯示費用。',
+  'Open the terminal: complete login and review Office hooks in /hooks': '開啟終端機完成登入，並在 /hooks 逐項檢查辦公室 Hook。原生 Codex 授權提示仍由 Codex 顯示，請依每項 Hook 的用途自行審核。',
+};

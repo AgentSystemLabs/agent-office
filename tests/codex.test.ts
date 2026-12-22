@@ -21,7 +21,7 @@ test('normalizes bounded root Codex hook payloads and passes only the metric rea
   }), { sessionId: 'thread-1', event: 'SessionStart', source: 'startup', turnId: 'turn-1', transcriptPath: '/private/transcript.jsonl' });
   assert.deepEqual(normalizeCodexHook('UserPromptSubmit', {
     session_id: 'thread-1', prompt: '  fix the login  ', turn_id: 'turn-2', model: 'secret-model',
-  }), { sessionId: 'thread-1', event: 'UserPromptSubmit', prompt: 'fix the login', turnId: 'turn-2' });
+  }), { sessionId: 'thread-1', event: 'UserPromptSubmit', prompt: 'fix the login', turnId: 'turn-2', model: 'secret-model' });
   assert.deepEqual(normalizeCodexHook('PermissionRequest', {
     session_id: 'thread-1', tool_name: 'Bash', tool_use_id: 'tool-1', tool_input: { command: 'secret' },
   }), { sessionId: 'thread-1', event: 'PermissionRequest', tool: 'Bash', toolUseId: 'tool-1' });
@@ -31,6 +31,7 @@ test('rejects unknown, malformed, empty, oversized, and child-scoped events', ()
   assert.equal(validateCodexHook('Unknown', { session_id: 'x' }), false);
   assert.equal(validateCodexHook('Stop', null), false);
   assert.equal(validateCodexHook('Stop', { session_id: '' }), false);
+  assert.equal(validateCodexHook('SessionStart', { session_id: '--flag' }), false);
   assert.equal(validateCodexHook('Stop', { session_id: 'x'.repeat(161) }), false);
   assert.equal(validateCodexHook('Stop', { session_id: 'x', agent_id: 'child-1' }), false);
   assert.equal(validateCodexHook('Stop', { session_id: 'x', agent_type: 'explorer' }), false);
@@ -47,6 +48,56 @@ test('generates one stable CLI hook override per supported event', () => {
     assert.match(args[i * 2 + 1], /timeout=3/);
     assert.match(args[i * 2 + 1], /agent-office-codex-hook\.cjs/);
   }
+});
+
+test('the hook only reports a permission request locally, never decides it or follows redirects', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-office-hook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = writeCodexHook(dir);
+  const requests: object[] = [];
+  let redirect = false;
+  const server = createServer((req, res) => {
+    let data = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => { data += chunk; });
+    req.on('end', () => {
+      requests.push(JSON.parse(data));
+      if (redirect && req.url !== '/forward') res.writeHead(307, { location: '/forward' }).end();
+      else res.end('{"decision":"allow"}'); // The helper must discard even a bogus server decision.
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const run = (extra = {}) => new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, [file, 'PermissionRequest'], {
+      env: {
+        PATH: process.env.PATH,
+        AGENT_OFFICE_HOOK_URL: `http://127.0.0.1:${address.port}`,
+        AGENT_OFFICE_HOOK_TOKEN: 'mock',
+        AGENT_OFFICE_WORKER_ID: 'tester',
+      },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.on('error', reject);
+    child.on('close', () => resolve(output));
+    child.stdin.end(JSON.stringify({
+      session_id: 'root', tool_name: 'Bash', tool_input: { command: 'omitted' },
+      model_reasoning_effort: 'xhigh', permission_mode: 'default', ...extra,
+    }));
+  });
+  assert.equal(await run(), '{}');
+  assert.deepEqual(requests, [{ session_id: 'root', hook_event_name: 'PermissionRequest', tool_name: 'Bash', effort: 'xhigh' }]);
+  assert.equal(await run({ agent_id: 'child' }), '');
+  assert.equal(await run({ session_id: '--flag' }), '');
+  assert.equal(await run({ prompt: 'x'.repeat(70 * 1024) }), '');
+  assert.equal(requests.length, 1);
+  redirect = true;
+  assert.equal(await run(), '');
+  assert.equal(requests.length, 2);
 });
 
 test('a worker\'s own model and effort go on Codex\'s command line, in place of an office-wide model', () => {
@@ -133,7 +184,7 @@ test('helper forwards only the bounded root event fields to the authenticated br
     assert.equal(received.url, '/hooks/codex?worker=worker-1&event=UserPromptSubmit');
     assert.deepEqual(received.body, {
       session_id: 'thread-1', hook_event_name: 'UserPromptSubmit', prompt: 'fix it', turn_id: 'turn-1',
-      transcript_path: '/private/transcript.jsonl',
+      transcript_path: '/private/transcript.jsonl', model: 'private-model',
     });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

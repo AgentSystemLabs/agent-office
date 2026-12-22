@@ -2,6 +2,8 @@
 // server (bin/office-workers.js) get from the /office/workers endpoint on the loopback hook port, and
 // how their requests are read. The endpoint itself is in server.ts, next to the board agents' queue.
 
+import { jobOf, workerNameKey, type WorkerJob, type WorkerProfile } from '../shared/worker-profile.js';
+import { checkedProfile } from './workers/profiles.js';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentEffort, AgentProvider, GhPull, QueueTask, WorkerInfo, WorkerStatus, WorktreeCleanup } from '../shared/protocol.js';
@@ -11,7 +13,7 @@ import { workerPr } from '../shared/status.js';
 import { landedWork, notLeaving } from './leave-on-merge.js';
 
 /** One worker as an agent sees it: enough to pick the ones to send home, and say why. */
-export interface WorkerRow {
+export interface WorkerRow extends WorkerJob {
   id: string;
   name: string;
   kind: 'agent' | 'shell';
@@ -72,6 +74,7 @@ export function workerRow(w: WorkerInfo, view: PullsView, me?: string): WorkerRo
   return {
     id: w.id,
     name: w.name,
+    ...jobOf(w),
     kind: w.kind,
     ...(w.provider ? { provider: w.provider } : {}),
     ...(w.model ? { model: w.model } : {}),
@@ -102,8 +105,8 @@ export function findWorker(workers: WorkerInfo[], key: string): WorkerInfo | str
   if (!k) return 'Say which worker: its name or id';
   const byId = workers.find((w) => w.id === k);
   if (byId) return byId;
-  const plain = (name: string) => name.replace(/\s*🐚$/u, '').trim().toLowerCase();
-  const named = workers.filter((w) => plain(w.name) === plain(k));
+  const canonical = workerNameKey(k);
+  const named = workers.filter((w) => workerNameKey(w.name) === canonical);
   if (named.length === 1) return named[0];
   if (named.length > 1) return `More than one worker is called ${k}: use an id (${named.map((w) => w.id).join(', ')})`;
   return `No worker here is called ${k}${workers.length ? ` (there's ${workers.map((w) => w.name).join(', ')})` : ' (nobody is at a desk)'}`;
@@ -132,6 +135,7 @@ export function readHomeRequest(body: unknown): HomeRequest | string {
 
 /** A request to hire a worker, read from its JSON body. */
 export interface HireRequest {
+  profile?: WorkerProfile;
   prompt: string;
   provider?: AgentProvider;
   model?: string;
@@ -144,12 +148,14 @@ export interface HireRequest {
 
 export function readHireRequest(body: unknown, providers: AgentProvider[]): HireRequest | string {
   const b = (body ?? {}) as Record<string, unknown>;
+  const profile = b.profile === undefined ? undefined : checkedProfile(b.profile);
+  if (typeof profile === 'string') return profile;
   const prompt = typeof b.prompt === 'string' ? b.prompt.replace(/\r\n?/g, '\n').trim() : '';
   if (!prompt) return 'Give the new worker its task: prompt';
   if (prompt.length > 20000) return 'The prompt is over 20000 characters';
   if (b.provider !== undefined && (!isAgentProvider(b.provider) || !providers.includes(b.provider))) return `provider is one of ${providers.join(', ')}`;
   if (b.model !== undefined && (typeof b.model !== 'string' || !b.model.trim() || b.model.length > 200)) return 'model is a model name';
-  if (b.effort !== undefined && !isAgentEffort(b.effort)) return 'effort is one of low, medium, high, xhigh, max';
+  if (b.effort !== undefined && !isAgentEffort(b.effort)) return 'effort is one of none, minimal, low, medium, high, xhigh, max, ultra';
   if (b.worktree !== undefined && typeof b.worktree !== 'boolean') return 'worktree is true or false';
   // Board kiosks and the meeting table seat their own: see station.prompt and meetings.ts.
   const seat = typeof b.desk === 'string' ? DESK_BY_ID.get(b.desk) : undefined;
@@ -157,6 +163,7 @@ export function readHireRequest(body: unknown, providers: AgentProvider[]): Hire
   if (b.issue !== undefined && !(Number.isSafeInteger(b.issue) && (b.issue as number) > 0)) return 'issue is an issue number';
   return {
     prompt,
+    ...(profile && { profile }),
     ...(b.provider !== undefined ? { provider: b.provider as AgentProvider } : {}),
     ...(typeof b.model === 'string' ? { model: b.model.trim() } : {}),
     ...(b.effort !== undefined ? { effort: b.effort as AgentEffort } : {}),

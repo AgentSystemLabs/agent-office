@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { AgentChoice, AgentEffort, AgentProvider, TerminalHit, WorkerInfo, WorkerKind, WorkerRepo, WorkerStatus } from '../../shared/protocol.js';
-import { AGENT_PROVIDERS, takesEffort, takesModel } from '../../shared/providers.js';
+import type { CodexChoice, OfficeCommand } from '../../shared/codex-office.js';
+import { NativeDesk } from '../native/desk.js';
+import { nativeEnabled } from '../native/rpc.js';
+import { validateChoice } from '../native/permissions.js';
+import { officeOwns, safeDisplay } from '../native/history.js';
+import { WorkerLaunchers } from './launchers.js';
+import { isCodexEnvironment, takesEffort, takesModel } from '../../shared/providers.js';
 import { Worktrees, workspaceOf, type WorktreeCleanup, type WorktreeState } from '../worktrees.js';
 import { DESK_BY_ID, STATION_AGENT, deskBuilt } from '../../shared/layout.js';
 import { stationBrief } from '../stations.js';
@@ -15,19 +21,21 @@ import { ScrollbackStore, searchTerminal, terminalTail } from '../history.js';
 import { DSH_PROFILE_DEFAULT } from '../dsh.js';
 import { DropStore } from '../drops.js';
 import type { Capacity } from '../machine.js';
-import { PROVIDERS, providerAdapter, titleNoise, type LaunchPlan, type ProviderFloor } from '../providers/index.js';
+import { providerAdapter, titleNoise, type LaunchPlan } from '../providers/index.js';
 import { launchAcp } from './acp.js';
 import { clockWork } from './clock.js';
 import { childEnv } from './env.js';
 import { midTurn } from './lifecycle.js';
 import { restoreWorkers, saveWorkers } from './persist.js';
 import { WorkerPrs } from './pr.js';
-import { WIN, binScript, defaultShell, resolveCommand, shellRun, shq, writeOfficeCommands } from './process.js';
+import { WIN, defaultShell, resolveCommand, shellRun, shq } from './process.js';
 import { CARRY_ON_PROMPT, WorkerTasks } from './tasks.js';
 import { flushScreens, fullScreens, newTerm, offlineBanner, screenText, type HeadlessTerminal } from './terminal.js';
 import type { HookEnv, OpenedPr, RepoSource, RunAs, Worker, WorkerContext, WorkerEvents, WorkerHandle } from './types.js';
 import { clamp, safeEq, truncate } from './util.js';
-import { COLORS, NAMES, newWorker } from './worker.js';
+import type { WorkerProfile } from '../../shared/worker-profile.js';
+import { editProfile, hireProfile } from './profiles.js';
+import { COLORS, newWorker, workerHandle } from './worker.js';
 import { WorkerTrees, lostMessage } from './worktree.js';
 
 const SCREEN_INTERVAL_MS = 250;
@@ -48,10 +56,7 @@ export class WorkerManager {
   private trees: Worktrees;
   private agentPath: string | null = null;
   readonly defaultProvider: AgentProvider;
-  /** What each provider set up on this floor, for its launches (see ProviderAdapter.prepare). */
-  private setups: Partial<Record<AgentProvider, unknown>> = {};
-  /** Where the office-queue and office-workers commands are, for the workers' PATH (see writeOfficeCommands). */
-  private officeBin: string | undefined;
+  private launchers: WorkerLaunchers;
   private screenTimer: NodeJS.Timeout;
   /** The office is shutting down: workers exiting now are being stopped, not failing to resume. */
   private closing = false;
@@ -89,17 +94,14 @@ export class WorkerManager {
     /** The DSH profile a DeepSeek Harness worker boots (default "acp"). */
     dshProfile: string = DSH_PROFILE_DEFAULT,
   ) {
-    this.defaultProvider = configuredProvider(agentCmd);
+    this.defaultProvider = nativeEnabled() ? 'codex-plus' : configuredProvider(agentCmd);
     this.trees = new Worktrees(dir);
     this.statePath = path.join(dataDir, 'workers.json');
-    // bin/office-workers.js is also the office's MCP server, for the agents that take one.
-    const floor: ProviderFloor = { dataDir, mcpScript: binScript('office-workers.js'), dshProfile };
-    for (const p of AGENT_PROVIDERS) this.setups[p] = PROVIDERS[p].prepare?.(floor);
-    this.officeBin = writeOfficeCommands(dataDir);
+    this.launchers = new WorkerLaunchers(dataDir, dshProfile);
     this.agentPath = resolveCommand(agentCmd);
     const self = this;
     this.ctx = {
-      dir,
+      dir, officeUrl: this.hook.url,
       trees: this.trees,
       workers: this.workers,
       events,
@@ -173,9 +175,11 @@ export class WorkerManager {
   /** What an agent starts on when whoever starts it doesn't pick: the one set in ⚙️ Settings, or the office's --agent. */
   get officeDefault(): AgentChoice {
     const picked = this.prompts?.agent();
-    if (picked && (picked.provider !== 'custom' || this.defaultProvider === 'custom')) return picked;
+    if (picked && !(nativeEnabled() && picked.provider === 'codex') && (picked.provider !== 'custom' || this.defaultProvider === 'custom')) return picked;
     return { provider: this.defaultProvider };
   }
+
+  nativeDesk(id: string) { return this.workers.get(id)?.native; }
 
   list(): WorkerInfo[] {
     return [...this.workers.values()].map((w) => w.info);
@@ -196,15 +200,12 @@ export class WorkerManager {
       workerId: w.info.id,
       pid: w.pty?.pid,
       agent: w.info.kind === 'agent',
-      cwd: this.cwd(w.info),
+      cwd: w.info.native?.effective && w.info.native.cwd || this.cwd(w.info),
       root: this.dir,
     }));
   }
 
-  /**
-   * Fetches the branch the project is on, so a worktree made next starts from what's on GitHub now
-   * (see Worktrees.fetch). Undefined when there's nothing to wait for.
-   */
+  /** Fetches the current GitHub branch for the next worktree, if needed. */
   fetchBase(): Promise<void> | undefined {
     return this.trees.fetch();
   }
@@ -214,15 +215,17 @@ export class WorkerManager {
     return false;
   }
 
-  /**
-   * Hires a worker at a desk. `meeting` seats one at the meeting room's table instead, for that meeting
-   * (see meetings.ts), in the meeting's own worktree, which everyone at the table shares. `repos` are
-   * other floors' repositories a worker in its own worktree works in too (see makeWorkspace).
-   */
-  spawn(deskId: string, by: string, prompt?: string, worktree = false, kind: WorkerKind = 'agent', provider?: AgentProvider, model?: string, effort?: AgentEffort, meeting?: { id: string; worktree?: WorkerInfo['worktree'] }, owner?: string, repos: RepoSource[] = [], via?: 'herald'): WorkerInfo | string {
+  /** Hire at a desk, a board station or a meeting. Reserve native work on disk before launch. */
+  spawn(deskId: string, by: string, prompt?: string, worktree = false, kind: WorkerKind = 'agent', provider?: AgentProvider, model?: string, effort?: AgentEffort, meeting?: { id: string; worktree?: WorkerInfo['worktree']; folder?: string }, owner?: string, repos: RepoSource[] = [], via?: 'herald', codex?: CodexChoice, reservedId?: string, profile?: WorkerProfile): WorkerInfo | string {
     // Nobody picked (a board agent, say): the office's default worker, model and effort included.
     if (kind === 'agent' && provider === undefined) ({ provider, model, effort } = this.officeDefault);
     const selectedProvider = kind === 'agent' ? provider : undefined;
+    if (nativeEnabled() && selectedProvider === 'codex') return 'Choose an isolated Codex provider';
+    const invalid = validateChoice(selectedProvider, codex, worktree || !!meeting);
+    if (invalid) return invalid;
+    const native = isCodexEnvironment(selectedProvider) && nativeEnabled();
+    if (native && prompt && safeDisplay(prompt) !== prompt) return 'This prompt cannot be sent';
+    if (codex?.sessionId && (officeOwns(codex.sessionId) || this.list().some(w => w.sessionId === codex.sessionId && w.native?.phase !== 'released'))) return 'This session is in use';
     const modelError = validateWorkerModel(kind, selectedProvider, model);
     if (modelError) return modelError;
     const effortError = validateWorkerEffort(kind, selectedProvider, effort);
@@ -247,15 +250,17 @@ export class WorkerManager {
     if (owner && signIn && this.runAs && !this.runAs.claudeReady(owner)) return this.runAs.why(signIn);
     const full = this.capacity?.full();
     if (full) return full;
-    const used = new Set([...this.workers.values()].map((w) => w.info.name.replace(/ 🐚$/, '')));
+    const identity = hireProfile(this.list(), kind, seat.station, profile);
+    if (typeof identity === 'string') return identity;
+    const { name } = identity;
     const agent = seat.station && STATION_AGENT[seat.station];
-    const name = agent ? agent.name : (NAMES.find((n) => !used.has(n)) ?? `Worker ${this.workers.size + 1}`);
-    const id = randomBytes(6).toString('hex');
+    const id = native && reservedId ? reservedId : randomBytes(6).toString('hex');
+    if (!/^[a-f0-9]{12}$/.test(id) || this.workers.has(id)) return 'Worker is already running';
     let wt: WorkerInfo['worktree'] = meeting?.worktree;
     let others: WorkerRepo[] | undefined;
     if (worktree) {
-      const slug = `${name.toLowerCase()}-${id.slice(0, 4)}`;
-      const made = repos.length ? this.makeWorkspace(slug, repos) : this.trees.create(slug);
+      const slug = profile?.name ? `worker-${id}` : `${name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}-${id.slice(0, 4)}`;
+      const made = repos.length ? this.worktrees.makeWorkspace(slug, repos) : this.trees.create(slug);
       if (typeof made === 'string') return made;
       if ('repos' in made) {
         ({ worktree: wt, repos: others } = made);
@@ -270,17 +275,18 @@ export class WorkerManager {
       id,
       kind,
       provider: selectedProvider,
+      ...(native && { native: { permission: codex?.permission ?? 'inherit', cwd: codex?.cwd ?? meeting?.folder }, sessionId: codex?.sessionId }),
       model: takesModel(selectedProvider) ? model : undefined,
       effort: takesEffort(selectedProvider) ? effort : undefined,
       deskId,
-      name: kind === 'shell' ? `${name} 🐚` : name,
+      ...identity,
       color: kind === 'shell' ? '#8d99ae' : agent ? agent.color : COLORS[Math.floor(Math.random() * COLORS.length)],
       status: 'starting',
       acked: true,
       createdBy: by,
       createdAt: Date.now(),
       ...(via ? { via } : {}),
-      prompt: kind === 'shell' ? undefined : prompt?.trim() || undefined,
+      prompt: kind === 'shell' || !prompt?.trim() ? undefined : native ? prompt : prompt.trim(),
       worktree: wt,
       repos: others,
       cols: 100,
@@ -294,23 +300,40 @@ export class WorkerManager {
     w.owner = owner;
     this.workers.set(id, w);
     if (info.prompt) this.tasks.notePrompt(w, info.prompt);
-    // A board agent is told what it's there for ahead of its first request (which is what shows).
-    this.launch(w, seat.station && info.prompt ? `${stationBrief(seat.station, this.prompts)}\n\n${info.prompt}` : info.prompt, undefined);
-    this.persist();
+    const first = seat.station && info.prompt ? `${stationBrief(seat.station, this.prompts)}\n\n${info.prompt}` : info.prompt;
+    if (native && first) w.nativeQueue = [first];
+    if ((native || profile !== undefined) && !this.persist()) {
+      this.workers.delete(id);
+      return 'Could not save worker progress. Check disk access.';
+    }
+    this.launch(w, native ? undefined : first, info.sessionId, codex?.confirmFull === true);
+    if (!native) this.persist();
     return info;
   }
 
-  /** The workspace of a worker across repositories (see WorkerTrees.makeWorkspace). */
-  private makeWorkspace(slug: string, repos: RepoSource[]): { worktree: NonNullable<WorkerInfo['worktree']>; repos: WorkerRepo[]; notes: string[] } | string {
-    return this.worktrees.makeWorkspace(slug, repos);
+  editProfile(id: string, profile: WorkerProfile, revision: number) {
+    return editProfile(this.ctx, id, profile, revision);
   }
 
+  /** Creates a multi-repository workspace while keeping its branch and cleanup logic in WorkerTrees. */
+  makeWorkspace(slug: string, repos: RepoSource[]) { return this.worktrees.makeWorkspace(slug, repos); }
+
   /** Starts a worker that isn't running again, carrying on its session, with `prompt` as its next message. */
-  resume(id: string, prompt?: string): string | undefined {
+  resume(id: string, prompt?: string, selection?: Extract<OfficeCommand, { action: 'connect' }>): string | undefined {
     const w = this.workers.get(id);
     if (!w) return 'No such worker';
-    if (w.pty || w.dsh) return 'Worker is already running';
+    if (w.pty || w.dsh || w.native) return 'Worker is already running';
     if (this.worktrees.checkLost(w, true)) return lostMessage(w.info);
+    if (w.info.native) {
+      if (!selection && ['released', 'unavailable'].includes(w.info.native.phase ?? '')) return 'Reconnect the worker first';
+      if (prompt && safeDisplay(prompt) !== prompt) return 'This prompt cannot be sent';
+      if (selection?.cwd !== undefined && !w.info.worktree) w.info.native.cwd = selection.cwd;
+      if (selection?.permission) {
+        w.info.native.permission = selection.permission;
+        if (selection.model) w.info.model = selection.model;
+        w.info.effort = selection.effort;
+      } else if (w.info.native.permission === 'full') w.info.native.permission = 'read-only';
+    }
     clockWork(w.info, 'starting');
     w.info.status = 'starting';
     w.info.exitCode = undefined;
@@ -322,9 +345,9 @@ export class WorkerManager {
       this.tasks.notePrompt(w, prompt);
     }
     // Cut off mid-turn by a restart: it gets on with it, as whoever was watching would have told it to.
-    const carryOn = !prompt && w.interrupted && w.info.kind === 'agent' && !!w.info.sessionId;
+    const carryOn = !w.info.native && !prompt && w.interrupted && w.info.kind === 'agent' && !!w.info.sessionId;
     w.interrupted = false;
-    this.launch(w, carryOn ? CARRY_ON_PROMPT : first, w.info.sessionId);
+    this.launch(w, carryOn ? CARRY_ON_PROMPT : first, w.info.sessionId, selection?.confirmFull === true);
     return undefined;
   }
 
@@ -333,18 +356,18 @@ export class WorkerManager {
    * up with it if it's asleep, or it's hired there with it when nobody is. Returns what went wrong, or
    * the agent and whether it was just hired.
    */
-  station(deskId: string, by: string, text: string, owner?: string): { info: WorkerInfo; hired: boolean } | string {
+  station(deskId: string, by: string, text: string, owner?: string, permission?: Exclude<CodexChoice['permission'], 'full'>): { info: WorkerInfo; hired: boolean } | string {
     if (!DESK_BY_ID.get(deskId)?.station) return 'There is no agent to ask there';
-    const clean = text.replace(/\r\n?/g, '\n').trim();
-    if (!clean) return 'Empty prompt';
     const w = [...this.workers.values()].find((x) => x.info.deskId === deskId);
+    const clean = (w ? w.info.native : nativeEnabled()) ? text : text.replace(/\r\n?/g, '\n').trim();
+    if (!clean.trim()) return 'Empty prompt';
     if (!w) {
-      const info = this.spawn(deskId, by, clean, false, 'agent', undefined, undefined, undefined, undefined, owner);
+      const info = this.spawn(deskId, by, clean, false, 'agent', undefined, undefined, undefined, undefined, owner, [], undefined, permission ? {permission} : undefined);
       return typeof info === 'string' ? info : { info, hired: true };
     }
     // Typed into the question it's asking, the prompt would answer it.
     if (w.info.status === 'needs_input') return `The ${w.info.name} is waiting on an answer in its terminal`;
-    const running = !!(w.pty || w.dsh);
+    const running = !!(w.pty || w.dsh || w.native);
     if (!running) w.info.lastInput = { by, at: Date.now() };
     const err = running ? this.prompt(w.info.id, clean, by) : this.resume(w.info.id, clean);
     return err ?? { info: w.info, hired: false };
@@ -359,19 +382,16 @@ export class WorkerManager {
   /** Starts every worker that isn't running: nobody should be found asleep at their desk. */
   wakeAll() {
     // A DeepSeek Harness worker has no PTY but is still running: only the ones that are gone wake up.
-    for (const w of this.workers.values()) if (!w.pty && !w.dsh) this.resume(w.info.id);
+    for (const w of this.workers.values()) if (!w.pty && !w.dsh && !w.native && w.info.native?.phase !== 'released' && w.info.native?.phase !== 'unavailable') this.resume(w.info.id);
   }
 
-  /**
-   * Sends a worker home. For one with its own worktree, `cleanup` says what becomes of it; with no
-   * choice given, the worktree and branch go only when they hold no work, where `landed` (its merged
-   * pull request's head commit) is work delivered. Resolves once that's done, with a line for the team
-   * about the worktree.
-   */
+  /** Commit native removal before interrupting a session or discarding unsent work. */
   async kill(id: string, cleanup?: WorktreeCleanup, landed?: string, landedRepos?: Record<string, string | undefined>): Promise<{ note?: string; error?: string }> {
     const w = this.workers.get(id);
     if (!w) return {};
+    if (w.info.native && !this.persist(id)) return { error: 'Could not save worker progress. Check disk access.' };
     this.workers.delete(id);
+    w.native?.close(true);
     this.tasks.forget(id);
     clearTimeout(w.scanTimer);
     const proc = w.pty;
@@ -388,7 +408,7 @@ export class WorkerManager {
     this.scrollback.remove(id);
     this.drops.remove(id);
     this.events.remove(id, w.info);
-    this.persist();
+    if (!w.info.native) this.persist();
     return this.worktrees.sendHome(w.info, cleanup, landed, landedRepos);
   }
 
@@ -491,34 +511,37 @@ export class WorkerManager {
   private typed(w: Worker, by: string): boolean {
     const now = Date.now();
     const last = w.info.lastInput;
-    if (last?.by === by && now - last.at < TYPED_REFRESH_MS) return false;
+    if (!last?.workerId && last?.by === by && now - last.at < TYPED_REFRESH_MS) return false;
     w.info.lastInput = { by, at: now };
     return true;
   }
 
   /** Types a prompt into the agent's input box and submits it; `by` is the person who sent it, if any. */
-  prompt(id: string, text: string, by?: string): string | undefined {
+  prompt(id: string, text: string, by?: string, workerId?: string): string | undefined {
     const w = this.workers.get(id);
     if (!w) return 'No such worker';
-    if (w.dsh) {
-      const clean = text.replace(/\r\n?/g, '\n').trim();
-      if (!clean) return 'Empty prompt';
-      w.dsh.prompt(clean);
-      w.info.activity = truncate(clean, 80);
-      this.tasks.notePrompt(w, clean);
-      if (by) w.info.lastInput = { by, at: Date.now() };
-      this.emitUpdate(w);
-      return undefined;
-    }
-    if (!w.pty) return 'Worker is not running';
     const clean = text.replace(/\r\n?/g, '\n').trim();
     if (!clean) return 'Empty prompt';
-    // Bracketed paste keeps multi-line prompts in one message, then Enter submits.
-    w.pty.write(`\x1b[200~${clean}\x1b[201~`);
-    setTimeout(() => w.pty?.write('\r'), 120);
+    if (w.info.native && !w.native) return 'Reconnect the worker first';
+    if (w.native) {
+      const error = w.native.prompt(text);
+      if (!error && by) { w.info.lastInput = { by, at: Date.now(), ...(workerId && { workerId }) }; this.emitUpdate(w); }
+      return error;
+    }
+    if (w.dsh) {
+      w.dsh.prompt(clean);
+    } else {
+      const proc = w.pty;
+      if (!proc) return 'Worker is not running';
+      const canPaste = () => providerAdapter(w.info.provider)?.canPaste?.(w.info.status) ?? true;
+      if (!canPaste()) return 'Open the terminal to review the current request';
+      // A permission prompt can arrive between the paste and Enter.
+      proc.write(`\x1b[200~${clean}\x1b[201~`);
+      setTimeout(() => { if (w.pty === proc && canPaste()) proc.write('\r'); }, 120);
+    }
     w.info.activity = truncate(clean, 80);
     this.tasks.notePrompt(w, clean);
-    if (by) w.info.lastInput = { by, at: Date.now() };
+    if (by) w.info.lastInput = { by, at: Date.now(), ...(workerId && { workerId }) };
     this.emitUpdate(w);
     return undefined;
   }
@@ -536,7 +559,7 @@ export class WorkerManager {
   resize(id: string, cols: number, rows: number) {
     const w = this.workers.get(id);
     // A DSH worker has no PTY to resize, but its terminal still fits the window it's shown in.
-    if (!(w?.pty || w?.dsh) || !w.term) return;
+    if (!(w?.pty || w?.dsh || w?.native) || !w.term) return;
     cols = clamp(Math.floor(cols), 20, 400);
     rows = clamp(Math.floor(rows), 5, 200);
     if (cols === w.info.cols && rows === w.info.rows) return;
@@ -590,10 +613,7 @@ export class WorkerManager {
     return hook.handle(this.handleOf(w), event, payload);
   }
 
-  /**
-   * The office is closing. On a restart (`keep`), terminals in the host keep running for the next
-   * office to pick back up; otherwise every worker stops.
-   */
+  /** On restart a hosted terminal lives on, its office-side observers do not. */
   shutdown(keep = false) {
     this.closing = true;
     this.stopping = !keep;
@@ -605,6 +625,7 @@ export class WorkerManager {
       this.scanUsage(w);
       // Before the process goes, so the next office shows what it was doing, not how it was stopped.
       if (w.unsaved) this.saveScrollback(w);
+      w.native?.close();
       // A DSH child cannot outlive the office the way a hosted PTY can: close its session quiescently,
       // and let the next office mark it offline and resume it (see docs/dsh-acp-integration.md).
       if (w.dsh) {
@@ -616,12 +637,15 @@ export class WorkerManager {
           // already gone
         }
       }
-      if (keep && w.pty?.id) continue;
+      if (keep && w.pty?.id) {
+        if (isCodexEnvironment(w.info.provider)) providerAdapter(w.info.provider)?.exited?.(this.handleOf(w), this.cwd(w.info));
+        continue;
+      }
       // A restart only takes this one down because it runs in-process: the next office carries on its turn.
       if (keep && midTurn(w)) w.interrupted = true;
       try {
+        if (w.pty && w.info.kind === 'agent') providerAdapter(w.info.provider)?.exited?.(this.handleOf(w), this.cwd(w.info));
         w.pty?.kill();
-        if (w.pty && w.info.kind === 'agent') providerAdapter(w.info.provider)?.exited?.(this.handleOf(w), this.cwd(w.info)); // its exit won't be heard
       } catch {
         // ignore
       }
@@ -631,9 +655,7 @@ export class WorkerManager {
     else this.host.stop();
   }
 
-  // ---------------------------------------------------------------------------
-
-  private launch(w: Worker, prompt: string | undefined, resumeSessionId: string | undefined) {
+  private launch(w: Worker, prompt: string | undefined, resumeSessionId: string | undefined, confirmFull = false) {
     const { info } = w;
     // Its folder was deleted meanwhile: it waits, marked lost, for someone to rebuild it or send it home.
     if (this.worktrees.checkLost(w)) {
@@ -646,7 +668,7 @@ export class WorkerManager {
     // when the office last stopped, so earlier output is still there to scroll back to and search.
     const restarted = !w.term;
     const before = w.term && w.ser ? terminalTail(w.term, w.ser, SCROLLBACK) : this.scrollback.load(info.id);
-    const prelude = before ? `${before}\r\n${restarted ? RESTORED_NOTE : ''}` : undefined;
+    const prelude = before ? `${before}\r\n${restarted ? (info.native && process.env.AGENT_OFFICE_LANGUAGE !== 'en' ? '──── 辦公室已重啟，上方為先前輸出 ────\r\n' : RESTORED_NOTE) : ''}` : undefined;
     const term = this.newTerm(w);
     if (prelude) {
       // Writes are parsed in order, so this lands before anything the new process prints.
@@ -655,6 +677,12 @@ export class WorkerManager {
       });
     }
 
+    if (info.native && isCodexEnvironment(info.provider)) {
+      if (!nativeEnabled()) return this.startFailed(w, 'Native Codex integration is unavailable');
+      w.native = new NativeDesk(this.ctx, w, term, info.provider, this.cwd(info));
+      void w.native.start(prompt, confirmFull);
+      return;
+    }
     const shell = defaultShell();
     const isShell = info.kind === 'shell';
     const adapter = isShell ? undefined : providerAdapter(info.provider);
@@ -664,7 +692,11 @@ export class WorkerManager {
     const commandPath = isShell ? undefined : configured ? this.agentPath : resolveCommand(command);
     const base = isShell ? (WIN && !process.env.SHELL ? [] : ['-l']) : configured ? [...this.agentArgs] : [];
     // Its provider's command line, and anything it sets for this run (see ProviderAdapter.launch).
-    const plan: LaunchPlan = adapter ? adapter.launch({ h: this.handleOf(w), args: base, prompt, resumeSessionId, station: DESK_BY_ID.get(info.deskId)?.station, cwd, setup: this.setups[adapter.id] }) : { args: base };
+    let plan: LaunchPlan;
+    try {
+      const setup = this.launchers.prepare(adapter?.id);
+      plan = adapter ? adapter.launch({ h: this.handleOf(w), args: base, prompt, resumeSessionId, station: DESK_BY_ID.get(info.deskId)?.station, cwd, setup }) : { args: base };
+    } catch { this.startFailed(w, 'Could not prepare the worker safely'); return; }
     const { args } = plan;
     if (plan.rotateToken) w.hookToken = randomBytes(16).toString('hex');
     const env = childEnv();
@@ -678,10 +710,10 @@ export class WorkerManager {
     Object.assign(env, plan.env);
     // Whichever agent it runs, a worker reaches the office's workers with office-workers, and a board
     // agent the queue with office-queue.
-    if (this.officeBin) {
+    if (this.launchers.bin) {
       // Windows spells it Path.
       const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
-      env[key] = [this.officeBin, env[key]].filter(Boolean).join(path.delimiter);
+      env[key] = [this.launchers.bin, env[key]].filter(Boolean).join(path.delimiter);
     }
 
     // A workspace isn't a repository, but it's inside this floor's checkout: git run in it must not
@@ -794,15 +826,15 @@ export class WorkerManager {
       if (w.viewers.size) this.events.data(info.id, data, [...w.viewers.keys()]);
     });
     proc.onExit(({ exitCode, error, lost }) => {
-      if (w.pty === proc || !w.pty) adapter?.exited?.(this.handleOf(w), this.cwd(info)); // not for a run it has since replaced
+      if (this.closing) return; // Shutdown owns cleanup and persistence for this run.
+      if (w.pty === proc || !w.pty) adapter?.exited?.(this.handleOf(w), this.cwd(info));
       if (w.pty !== proc || this.workers.get(info.id) !== w) return;
       w.pty = undefined;
       if (error) {
         this.startFailed(w, error);
         return;
       }
-      // The terminal host died and took the process with it: nothing the worker did.
-      if (lost && !this.closing) {
+      if (lost) {
         if (midTurn(w)) w.interrupted = true;
         this.resume(info.id);
         return;
@@ -828,16 +860,15 @@ export class WorkerManager {
       this.persist();
       void this.worktrees.syncBranch(w);
     });
-    // SessionStart fires as soon as Claude can take input. Still silent after a while means it is
-    // blocked on a human: folder trust dialog, login, first-run onboarding. Flag it so it jumps.
+    // Some providers need explicit hook approval before they can report any status.
     setTimeout(() => {
-      if (info.status !== 'starting' || w.pty !== proc) return;
+      if (this.closing || info.status !== 'starting' || w.pty !== proc) return;
       if (adapter?.bootHint) {
-        w.bootBlocked = true;
+        w.bootBlocked = !adapter.optionalTracking;
         info.activity = adapter.bootHint;
-        this.setStatus(w, 'needs_input');
+        this.setStatus(w, adapter.optionalTracking ? 'untracked' : 'needs_input');
       } else this.setStatus(w, 'idle');
-    }, 12000);
+    }, 12000).unref();
   }
 
   private startFailed(w: Worker, message: string) {
@@ -876,6 +907,7 @@ export class WorkerManager {
 
   /** Picks up what the session logged since last time and books the difference. */
   private scanUsage(w: Worker) {
+    if (w.info.native) return;
     const usage = w.info.kind === 'agent' ? providerAdapter(w.info.provider)?.usage : undefined;
     if (usage?.scan) {
       if (this.workers.get(w.info.id) === w) usage.scan(this.handleOf(w));
@@ -913,9 +945,9 @@ export class WorkerManager {
     // Nobody is looking at the terminal right now -> raise the flag (the worker jumps). A worker at the
     // meeting table that ends its part is waiting on the meeting, not on anyone, so it stays quiet.
     if (status === 'done' || status === 'needs_input') {
-      w.info.acked = status === 'done' && (w.viewers.size > 0 || !!w.info.meeting);
-      w.info.waitingSince = Date.now();
-    } else w.info.acked = true;
+      w.info.acked = status === 'done' && (!!w.info.native || w.viewers.size > 0 || !!w.info.meeting);
+      w.info.waitingSince = w.info.acked ? undefined : Date.now();
+    } else { w.info.acked = true; w.info.waitingSince = undefined; }
     this.emitUpdate(w);
     // What a restarted office picks the worker back up as, should its terminal outlive this one.
     if (w.pty?.id || w.dsh) this.persist();
@@ -939,43 +971,7 @@ export class WorkerManager {
 
   /** What a worker's provider adapter is handed of it (see WorkerHandle): made once, kept on the worker. */
   private handleOf(w: Worker): WorkerHandle {
-    return (w.handle ??= {
-      get info() {
-        return w.info;
-      },
-      get state() {
-        return w.state;
-      },
-      get running() {
-        return !!w.pty;
-      },
-      get bootBlocked() {
-        return !!w.bootBlocked;
-      },
-      set bootBlocked(v) {
-        w.bootBlocked = v;
-      },
-      get leftNeedsInputAt() {
-        return w.leftNeedsInputAt;
-      },
-      set leftNeedsInputAt(v) {
-        w.leftNeedsInputAt = v;
-      },
-      get failStreak() {
-        return w.failStreak;
-      },
-      set failStreak(v) {
-        w.failStreak = v;
-      },
-      get tracker() {
-        return w.tracker;
-      },
-      get pendingPrompt() {
-        return w.pendingPrompt;
-      },
-      set pendingPrompt(v) {
-        w.pendingPrompt = v;
-      },
+    return (w.handle ??= workerHandle(w, {
       setStatus: (status) => this.setStatus(w, status),
       emit: () => this.emitUpdate(w),
       persist: () => this.persist(),
@@ -985,7 +981,7 @@ export class WorkerManager {
       clearTask: () => this.tasks.clear(w),
       scheduleScan: () => this.scheduleScan(w),
       prompt: (text) => this.prompt(w.info.id, text),
-    });
+    }));
   }
 
   /** Full screens for every running worker — sent to people as they walk in. */
@@ -999,6 +995,7 @@ export class WorkerManager {
    * it once the screen moves on.
    */
   private checkBlocked(w: Worker) {
+    if (w.info.native) return;
     const blockedBy = w.info.kind === 'agent' ? providerAdapter(w.info.provider)?.screen?.blocked : undefined;
     if (!w.term || !blockedBy) return;
     const s = w.info.status;
@@ -1023,7 +1020,10 @@ export class WorkerManager {
     this.scrollback.save(w.info.id, terminalTail(w.term, w.ser, SCROLLBACK));
   }
 
-  private persist() {
-    saveWorkers(this.statePath, this.workers.values(), this.stopping);
+  private persist(except?: string) {
+    const rows = this.workers.values();
+    const ok = saveWorkers(this.statePath, except ? [...rows].filter(w => w.info.id !== except) : rows, this.stopping);
+    if (!ok) this.events.toast('Could not save worker progress. Check disk access.', 'error');
+    return ok;
   }
 }

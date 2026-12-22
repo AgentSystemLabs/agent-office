@@ -1,5 +1,6 @@
+import { ui as localText } from '../../ui/language';
 /** The meeting room: E there (or 🤝 in the menu) opens its window, how the meeting's going or the form to call one. */
-import { MEETING_PATTERNS, meetingStage } from '../../../shared/meetings';
+import { MEETING_PATTERNS, meetingStage } from '../../ui/meeting-labels';
 import type { Ctx } from '../../core/context';
 import { aside, hintTitle, key, onE } from '../../core/hint';
 import type { Parts } from '../../core/parts';
@@ -35,8 +36,8 @@ export function installMeeting(ctx: Ctx, parts: Pick<Parts, 'waiting' | 'actions
     hint: () => {
       const m = store.meeting.current;
       const p = m && MEETING_PATTERNS[m.pattern];
-      const what = !m || !p ? 'free' : m.status === 'running' ? `${p.icon} ${p.label} · ${meetingStage(m)}` : `${p.icon} ${p.label} ${m.status === 'done' ? 'done ✅' : 'stopped ⛔'}`;
-      return { k: what, parts: [hintTitle('🤝 Meeting room'), aside(clip(what, 50)), key('E', m?.status === 'running' ? 'See how it’s going' : m ? 'See it / call a meeting' : 'Call a meeting')] };
+      const what = !m || !p ? localText('free') : m.status === 'running' ? `${p.icon} ${p.label} · ${meetingStage(m)}` : `${p.icon} ${p.label} ${m.status === 'done' ? localText('done ✅') : localText('stopped ⛔')}`;
+      return { k: what, parts: [hintTitle(localText('🤝 Meeting room')), aside(clip(what, 50)), key('E', m?.status === 'running' ? localText('See how it’s going') : m ? localText('See it / call a meeting') : localText('Call a meeting'))] };
     },
     use: onE(() => showMeeting()),
   });

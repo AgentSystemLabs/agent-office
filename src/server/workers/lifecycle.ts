@@ -38,7 +38,7 @@ export interface ToolTracker {
   /** A new session or turn, or the turn ended: nothing is pending any more. */
   clear(): void;
   started(tool: string | undefined, toolUseId: string | undefined): void;
-  permission(tool: string | undefined): void;
+  permission(tool: string | undefined, toolUseId: string | undefined): void;
   finished(toolUseId: string | undefined): void;
   /** Some call is waiting on the person. */
   waiting(): boolean;
@@ -52,6 +52,8 @@ export interface LifecycleOptions {
   onReport?(): void;
   /** Follow tool calls one by one (see ToolTracker) instead of going by the tool's name alone. */
   tools?: ToolTracker;
+  /** Providers that distinguish terminal outcomes can mark a turn unsuccessful. */
+  ended?: 'done' | 'failed' | 'cancelled';
 }
 
 /** Notification: a permission prompt needs the person (unless it's the late one for what was just answered), the idle prompt ends a turn. */
@@ -98,10 +100,11 @@ export function reduceLifecycle(h: WorkerHandle, report: LifecycleReport, o: Lif
   const busy = () => h.setStatus(tools?.waiting() ? 'needs_input' : 'working');
   switch (report.event) {
     case 'SessionStart':
+      if (report.source === 'compact' && tools && (info.status === 'working' || info.status === 'needs_input')) break;
       tools?.clear();
       if (report.source === 'clear') h.clearTask();
       info.activity = undefined;
-      if (info.status === 'starting' || info.status === 'needs_input') h.setStatus('idle');
+      if (tools || info.status === 'starting' || info.status === 'needs_input') h.setStatus('idle');
       // A prompt its start couldn't take on the command line (a Muse resume): now it can.
       if (h.pendingPrompt) {
         const text = h.pendingPrompt;
@@ -130,13 +133,14 @@ export function reduceLifecycle(h: WorkerHandle, report: LifecycleReport, o: Lif
       else h.emit();
       break;
     case 'PermissionRequest':
-      tools?.permission(report.tool);
+      tools?.permission(report.tool, report.toolUseId);
       wantsPermission(h, truncate(report.tool ?? 'tool', 80));
       break;
     case 'PostToolUse':
     case 'PostToolUseFailure':
       if (tools) {
         tools.finished(report.toolUseId);
+        if (!tools.waiting() && info.status === 'needs_input') info.activity = undefined;
         busy();
       } else answered(h);
       break;
@@ -144,11 +148,12 @@ export function reduceLifecycle(h: WorkerHandle, report: LifecycleReport, o: Lif
       notified(h, report.notificationType);
       break;
     case 'Stop':
+    case 'Interrupt':
     case 'StopFailure':
     case 'StopCancelled':
-    case 'Interrupt':
       tools?.clear();
-      h.setStatus('done');
+      if (o.ended) info.activity = undefined;
+      h.setStatus(o.ended ?? 'done');
       break;
   }
   h.emit();

@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 /**
  * The floor's basketball, by the hoop on the west wall: picking it up, winding up a shot (the meter)
  * and letting it fly, baskets and streaks, and the ball in everyone's hands.
@@ -67,7 +68,7 @@ export function installBasketball(ctx: Ctx, deps: BasketballDeps) {
 
   /** E at the ball: it's yours, if nobody beats you to it. */
   function takeBall() {
-    if (ctx.carrying()) return toast('🗂️ Your hands are full: put the card back first (Q)', 'warn');
+    if (ctx.carrying()) return toast(localText('🗂️ Your hands are full: put the card back first (Q)'), 'warn');
     if (ball.holder) return;
     deps.reach();
     ctx.sound.ball('bounce', ball.at, 1.5);
@@ -79,7 +80,7 @@ export function installBasketball(ctx: Ctx, deps: BasketballDeps) {
 
   ctx.interactions.define('ball', {
     reach: 3.2,
-    hint: () => ({ k: String(ball.still), parts: [hintTitle('🏀 Basketball'), ball.still ? aside('shoot some hoops') : '', key('E', ball.still ? 'Pick it up' : 'Catch it!')] }),
+    hint: () => ({ k: String(ball.still), parts: [hintTitle(localText('🏀 Basketball')), ball.still ? aside(localText('shoot some hoops')) : '', key('E', ball.still ? localText('Pick it up') : localText('Catch it!'))] }),
     use: onE(() => takeBall()),
   });
 
@@ -169,12 +170,12 @@ export function installBasketball(ctx: Ctx, deps: BasketballDeps) {
     const mine = b.by === store.you;
     const points = b.three ? 3 : 2;
     const peer = store.peers.get(b.by);
-    const how = b.swish ? 'SWISH! ' : b.bank ? 'BANK! ' : '';
-    popScore(mine ? `${how}+${points}` : `${clip(peer?.name ?? 'Someone', 16)} ${how}+${points}`, mine ? store.profile.color : (peer?.color ?? '#ff6b1a'));
+    const how = b.swish ? localText('SWISH! ') : b.bank ? localText('BANK! ') : '';
+    popScore(mine ? `${how}+${points}` : `${clip(peer?.name ?? localText('Someone'), 16)} ${how}+${points}`, mine ? store.profile.color : (peer?.color ?? '#ff6b1a'));
     if (mine) {
       streak++;
-      const said = b.swish ? 'Swish!' : b.bank ? 'Off the glass!' : 'In off the rim!';
-      toast(`🏀 ${said} +${points} from ${b.distance.toFixed(1)} m${streak > 1 ? ` · 🔥 ${streak} in a row` : ''}`);
+      const said = b.swish ? localText('Swish!') : b.bank ? localText('Off the glass!') : localText('In off the rim!');
+      toast(localText`🏀 ${said} +${points} from ${b.distance.toFixed(1)} m${streak > 1 ? localText` · 🔥 ${streak} in a row` : ''}`);
     }
     if (b.three || (mine && streak >= 3)) ctx.confetti.burst(HOOP.rim.x + 0.3, HOOP.rim.y, HOOP.rim.z, 140, 0.7);
   };
@@ -240,10 +241,10 @@ export function installBasketball(ctx: Ctx, deps: BasketballDeps) {
     return {
       k: `${streak}|${first}|${!!windFrom}`,
       parts: [
-        h('span.title', {}, '🏀 Ball in hand'),
-        streak > 1 ? aside(`🔥 ${streak} in a row`) : '',
-        windFrom ? aside('let go in the green!') : key(first ? 'E / Click' : 'E', 'Hold to shoot'),
-        key('Q', 'Drop it'),
+        h('span.title', {}, localText('🏀 Ball in hand')),
+        streak > 1 ? aside(localText`🔥 ${streak} in a row`) : '',
+        windFrom ? aside(localText('let go in the green!')) : key(first ? localText('E / Click') : 'E', localText('Hold to shoot')),
+        key('Q', localText('Drop it')),
       ],
     };
   }

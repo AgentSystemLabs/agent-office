@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 /**
  * The office TV: the screen someone on the floor is sharing, or its idle card while nobody is. What's
  * shared, and watching it full screen, is features/voice's.
@@ -41,9 +42,9 @@ export function installTv(ctx: Ctx, deps: TvDeps) {
     g.fillStyle = '#fff';
     g.textAlign = 'center';
     g.font = '900 88px Nunito, ui-rounded, system-ui, sans-serif';
-    g.fillText('📺 Office TV', 640, 330);
+    g.fillText(localText('📺 Office TV'), 640, 330);
     g.font = '700 44px Nunito, ui-rounded, system-ui, sans-serif';
-    g.fillText('Click “Share screen” to put something up here', 640, 420);
+    g.fillText(localText('Click “Share screen” to put something up here'), 640, 420);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
@@ -56,7 +57,7 @@ export function installTv(ctx: Ctx, deps: TvDeps) {
     reach: 10,
     hint: () => {
       const any = deps.shares().length > 0;
-      return { k: String(any), parts: [hintTitle('📺 Office TV'), key('E', any ? 'Watch full screen' : 'Share your screen')] };
+      return { k: String(any), parts: [hintTitle(localText('📺 Office TV')), key('E', any ? localText('Watch full screen') : localText('Share your screen'))] };
     },
     use: onE(() => deps.watch()),
   });

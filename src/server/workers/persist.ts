@@ -1,5 +1,11 @@
 // workers.json: every worker as the office last saw it, to pick them all back up after a restart.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { isPermission, isThreadId, type NativeInfo } from '../../shared/codex-office.js';
+import { isCodexEnvironment } from '../../shared/providers.js';
+import { nativeEnabled } from '../native/rpc.js';
+import { jobOf } from '../../shared/worker-profile.js';
+import { restoredJob } from './profiles.js';
+import { saveState } from './state-file.js';
+import { existsSync, readFileSync } from 'node:fs';
 import type { AgentProvider, WorkerInfo, WorkerStatus, WorkerTask } from '../../shared/protocol.js';
 import { DESK_BY_ID } from '../../shared/layout.js';
 import { isAgentProvider, savedEffort, savedModel } from '../../shared/providers.js';
@@ -13,11 +19,11 @@ import { COLORS, newWorker } from './worker.js';
 import { validRepos } from './worktree.js';
 
 /** What a worker with a live terminal can be doing. */
-const RUNNING = new Set<unknown>(['starting', 'idle', 'working', 'done', 'needs_input'] satisfies WorkerStatus[]);
+const RUNNING = new Set<unknown>(['starting', 'untracked', 'idle', 'working', 'done', 'needs_input', 'failed', 'cancelled'] satisfies WorkerStatus[]);
 
 /** Saves every worker; `stopping`: the office is closing for good, so nobody is in the middle of anything. */
 export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: boolean) {
-  const saved = [...workers].map(({ info, owner, tracker, state, hookToken, pty, bootBlocked, interrupted }) => ({
+  const saved = [...workers].map(({ info, owner, tracker, state, hookToken, pty, bootBlocked, interrupted, nativeQueue, releasing }) => ({
     id: info.id,
     owner,
     kind: info.kind,
@@ -26,6 +32,8 @@ export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: b
     effort: info.effort,
     deskId: info.deskId,
     name: info.name,
+    ...jobOf(info),
+    profileRevision: info.profileRevision,
     color: info.color,
     createdBy: info.createdBy,
     createdAt: info.createdAt,
@@ -33,7 +41,18 @@ export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: b
     worktree: info.worktree,
     repos: info.repos,
     title: info.title,
-    sessionId: info.sessionId,
+    sessionId: info.native?.draft ? undefined : info.sessionId,
+    native: info.native && {
+      permission: info.native.permission === 'full' ? 'read-only' : info.native.permission,
+      cwd: info.native.cwd, draft: info.native.draft && !info.native.lastTurn || undefined,
+      phase: releasing || info.native.phase === 'released' ? 'released' : info.native.phase === 'unavailable' ? 'unavailable' : undefined,
+      problem: info.native.phase === 'unavailable' ? savedIssue(info.native.problem) : undefined,
+      previousSession: info.native.previousSession,
+      lastTurn: info.native.lastTurn, lastOutcome: info.native.lastOutcome,
+      uncertain: info.native.uncertain || undefined, paused: info.native.paused || undefined,
+      interrupted: !!info.native.interrupted || midTurn({ info, bootBlocked }),
+    },
+    nativeQueue: info.native && nativeQueue?.length ? nativeQueue : undefined,
     activity: info.activity,
     task: info.task,
     pr: info.pr,
@@ -44,15 +63,16 @@ export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: b
     usage: providerAdapter(info.provider)?.usage?.persisted ? info.usage : undefined,
     ...providerAdapter(info.provider)?.usage?.save?.(state),
     // A terminal still running in the host, to pick back up after a restart. Its hooks keep the token.
-    hookToken,
+    hookToken: info.native ? undefined : hookToken,
     pty: pty?.id ? { id: pty.id, status: info.status, acked: info.acked, waitingSince: info.waitingSince } : undefined,
     // In the middle of something: if its terminal doesn't make it through a restart, it carries on after.
     midTurn: !stopping && (!!interrupted || midTurn({ info, bootBlocked })),
   }));
   try {
-    writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 });
+    saveState(file, saved);
+    return true;
   } catch {
-    // disk issues shouldn't take the office down
+    return false;
   }
 }
 
@@ -61,8 +81,15 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
   if (!existsSync(file)) return;
   try {
     const saved = JSON.parse(readFileSync(file, 'utf8')) as (Partial<WorkerInfo> & { owner?: unknown; tracker?: unknown; hookToken?: unknown; pty?: any; midTurn?: unknown } & Record<string, unknown>)[];
+    if (!Array.isArray(saved)) throw new Error();
     for (const s of saved) {
-      if (!s.id || !s.deskId || !DESK_BY_ID.has(s.deskId) || deskOccupied(s.deskId)) continue;
+      // Refuse a lossy migration. Unknown records, duplicate IDs or seats must be recovered
+      // explicitly, never dropped on the next save. Old versions omit kind/provider.
+      if (!s || typeof s.id !== 'string' || !/^[\w-]{1,64}$/.test(s.id) || workers.has(s.id) ||
+          !s.deskId || !DESK_BY_ID.has(s.deskId) || deskOccupied(s.deskId) ||
+          (s.kind !== undefined && s.kind !== 'agent' && s.kind !== 'shell') ||
+          (s.provider !== undefined && !isAgentProvider(s.provider)) ||
+          (s.native !== undefined && (!s.native || typeof s.native !== 'object' || !isCodexEnvironment(s.provider)))) throw new Error();
       const tracker = restoreTracker(s.tracker);
       const provider = s.kind === 'shell'
         ? undefined
@@ -72,16 +99,22 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
             ? 'claude'
             : defaultProvider;
       const usage = providerAdapter(provider)?.usage;
+      const native = isCodexEnvironment(provider) && (s.native || nativeEnabled()) ? restoreNative(s.native, s.midTurn) : undefined;
+      if (native && ((s.sessionId !== undefined && !isThreadId(s.sessionId)) ||
+          (s.nativeQueue !== undefined && (!Array.isArray(s.nativeQueue) || s.nativeQueue.length > 21 ||
+            s.nativeQueue.some(text => typeof text !== 'string' || !text.trim() || text.length > 100000))))) throw new Error();
       const info: WorkerInfo = {
         id: s.id,
         kind: s.kind === 'shell' ? 'shell' : 'agent',
         provider,
+        ...(native && { native }),
         model: savedModel(provider, s.model),
         effort: savedEffort(provider, s.effort),
         deskId: s.deskId,
         name: s.name ?? 'Worker',
+        ...restoredJob(s),
         color: s.color ?? COLORS[0],
-        status: 'offline',
+        status: native?.phase === 'unavailable' ? 'failed' : 'offline',
         acked: true,
         createdBy: s.createdBy ?? '?',
         createdAt: s.createdAt ?? Date.now(),
@@ -113,15 +146,45 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
       // Mid-turn as the office went down: cut off, unless its terminal is picked back up still
       // running (adopt). An office from before midTurn only said so for a terminal in the host.
       w.interrupted = typeof s.midTurn === 'boolean' ? s.midTurn : s.pty?.status === 'working' || s.pty?.status === 'needs_input';
+      if (native && Array.isArray(s.nativeQueue)) {
+        w.nativeQueue = s.nativeQueue.slice();
+        native.queued = w.nativeQueue.length;
+        // A crash can fall between queuing a prompt and the preflight check. Do not replay it.
+        if (native.queued) native.paused = true;
+      }
       if (info.prompt) w.prompts = [info.prompt.replace(/\s+/g, ' ').trim()];
       workers.set(info.id, w);
     }
   } catch {
-    // corrupt state file: start fresh
+    // Do not overwrite unparseable employee data with an empty office.
+    throw new Error('無法載入 workers.json，原檔已保留。請先檢查檔案格式。');
   }
 }
 
 function validTask(t: unknown): WorkerTask | undefined {
   const v = t as Partial<WorkerTask> | undefined;
   return typeof v?.name === 'string' && typeof v.summary === 'string' ? { name: v.name, summary: v.summary } : undefined;
+}
+
+/** Only finite problem codes cross a restart. Never save raw permission or RPC content. */
+function savedIssue(code?: string) {
+  return code && ['occupied','permission','unsafe','model','effort','profile','missing','connection','closed','cwd','session',
+    'encrypted','limit','login','timeout','protocol','unsupported','storage','review','uncertain','disabled'].includes(code) ? code : 'connection';
+}
+
+function restoreNative(value?: NativeInfo, midTurn?: unknown): NativeInfo {
+  const outcome = value?.lastOutcome;
+  const permission = value?.permission;
+  return {
+    permission: isPermission(permission) && permission !== 'full' ? permission : permission === undefined ? 'inherit' : 'read-only',
+    cwd: typeof value?.cwd === 'string' ? value.cwd : undefined,
+    ...(value?.draft === true && value.phase === 'released' && !value.lastTurn && {draft:true}),
+    previousSession: isThreadId(value?.previousSession) ? value.previousSession : undefined,
+    lastTurn: isThreadId(value?.lastTurn) ? value.lastTurn : undefined,
+    lastOutcome: outcome === 'done' || outcome === 'failed' || outcome === 'cancelled' ? outcome : undefined,
+    uncertain: value?.uncertain === true, paused: value?.paused === true,
+    interrupted: value?.interrupted === true || value?.uncertain === true || midTurn === true,
+    phase: value?.phase === 'released' ? 'released' : value?.phase === 'unavailable' ? 'unavailable' : 'connecting',
+    ...(value?.phase === 'unavailable' && { problem: savedIssue(value.problem) }),
+  };
 }

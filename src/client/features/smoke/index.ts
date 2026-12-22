@@ -1,3 +1,4 @@
+import { ui as localText } from '../../ui/language';
 import { BALCONY } from '../../../shared/layout';
 import type { Ctx } from '../../core/context';
 import { hintTitle, key, onE } from '../../core/hint';
@@ -35,23 +36,23 @@ export function installSmoke(ctx: Ctx) {
     if (!smokeBreakUntil) return;
     if (!onBalcony()) {
       setSmoking(false);
-      toast('🚭 No smoking inside, so you put it out');
+      toast(localText('🚭 No smoking inside, so you put it out'));
     } else if (now > smokeBreakUntil) {
       setSmoking(false);
-      toast("That one's done. Back to work!");
+      toast(localText("That one's done. Back to work!"));
     }
   }
   ctx.ticks.add('world', ({ now }) => checkSmokeBreak(now));
   ctx.interactions.define('smoke', {
     reach: 3,
-    hint: () => ({ k: String(smokeBreakUntil > 0), parts: [hintTitle('🚬 Ashtray'), key('E', smokeBreakUntil ? 'Stub it out' : 'Take a smoke break')] }),
+    hint: () => ({ k: String(smokeBreakUntil > 0), parts: [hintTitle(localText('🚬 Ashtray')), key('E', smokeBreakUntil ? localText('Stub it out') : localText('Take a smoke break'))] }),
     use: onE(() => {
       if (smokeBreakUntil) {
         setSmoking(false);
-        toast('You stub it out in the ashtray');
+        toast(localText('You stub it out in the ashtray'));
       } else {
         setSmoking(true);
-        toast('🚬 Smoke break');
+        toast(localText('🚬 Smoke break'));
       }
     }),
   });

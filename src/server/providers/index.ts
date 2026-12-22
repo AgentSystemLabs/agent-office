@@ -18,6 +18,8 @@ export const PROVIDERS: Record<AgentProvider, SomeAdapter> = {
   claude,
   opencode,
   codex,
+  'codex-plus': { ...codex, id: 'codex-plus', hooksAs: 'codex' },
+  'codex-fly': { ...codex, id: 'codex-fly', hooksAs: 'codex' },
   grok,
   muse,
   dsh,

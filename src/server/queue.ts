@@ -1,5 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { isPermission, type CodexChoice } from '../shared/codex-office.js';
+import { needsRecovery } from '../shared/status.js';
+import { saveState } from './workers/state-file.js';
+import { isCodexEnvironment } from '../shared/providers.js';
+import { nativeEnabled } from './native/rpc.js';
+import { safeDisplay } from './native/history.js';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isAgentProvider, type AgentChoice, type AgentEffort, type AgentProvider, type GhPull, type QueueState, type QueueTask, type WorkerInfo, type WorkerStatus } from '../shared/protocol.js';
 import { DESK_BY_ID, SEATS, nextFreeSeat } from '../shared/layout.js';
@@ -16,7 +22,7 @@ export interface QueueWorkers {
   deskOccupied(deskId: string): boolean;
   /** How many rows the floor's back office is built out, for its desks (see WING). */
   wing?(): number;
-  spawn(deskId: string, by: string, prompt: string, worktree: boolean, kind: 'agent', provider: AgentProvider, model?: string, effort?: AgentEffort, meeting?: undefined, owner?: string): WorkerInfo | string;
+  spawn(deskId: string, by: string, prompt: string, worktree: boolean, kind: 'agent', provider: AgentProvider, model?: string, effort?: AgentEffort, meeting?: undefined, owner?: string, repos?: never[], via?: undefined, codex?: CodexChoice, reservedId?: string): WorkerInfo | string;
   /** Resolves with a line about what became of the worker's worktree. */
   kill(id: string): Promise<{ note?: string; error?: string }>;
   /** Fetches what a new worktree starts from; undefined when there's nothing to wait for (see Worktrees.fetch). */
@@ -43,8 +49,9 @@ export interface QueueEvents {
 export const DEFAULT_MAX_WORKERS = 3;
 const MAX_TASKS = 100;
 const PUMP_MS = 10_000;
+const SAVE_ERROR = 'Could not save the task queue. Check disk access.';
 /** A worker in one of these states is finished with its task (and can make room for the next one). */
-const FINISHED = new Set<WorkerStatus>(['done', 'exited', 'offline']);
+const FINISHED = new Set<WorkerStatus>(['done', 'exited', 'offline', 'failed', 'cancelled']);
 
 
 /**
@@ -59,6 +66,7 @@ export class TaskQueue {
   private statePath: string;
   private timer: NodeJS.Timeout;
   private pumping = false;
+  private storagePending = false;
   private again = false;
   /** Set on shutdown: the workers' exit events must not seat anyone into a dying office. */
   private stopped = false;
@@ -77,7 +85,7 @@ export class TaskQueue {
   }
 
   state(): QueueState {
-    return { tasks: this.tasks.map((t) => ({ ...t })), maxWorkers: this.maxWorkers };
+    return { tasks: this.tasks.map((t) => ({ ...t })), maxWorkers: this.maxWorkers, ...(this.storagePending && { storagePending: true }) };
   }
 
   get limit(): number {
@@ -86,9 +94,11 @@ export class TaskQueue {
 
   /** Queues a task. With no `provider`, it runs on the office's default worker, model and effort included. */
   /** Queues a task; `owner` is the account adding it, whose sign-ins its worker will run on. */
-  add(prompt: string, by: string, title?: string, issue?: number, provider?: AgentProvider, model?: string, effort?: AgentEffort, owner?: string): string | undefined {
+  add(prompt: string, by: string, title?: string, issue?: number, provider?: AgentProvider, model?: string, effort?: AgentEffort, owner?: string, permission?: QueueTask['permission']): string | undefined {
     if (provider === undefined) ({ provider, model, effort } = this.workers.officeDefault ?? { provider: this.workers.defaultProvider });
     if (!isAgentProvider(provider) || (provider === 'custom' && this.workers.defaultProvider !== 'custom')) return 'Unknown agent provider';
+    if (permission !== undefined && (!isCodexEnvironment(provider) || !nativeEnabled() || !isPermission(permission) || String(permission) === 'full')) return 'Invalid Codex permission';
+    if (nativeEnabled() && isCodexEnvironment(provider) && safeDisplay(prompt) !== prompt) return 'This prompt cannot be sent';
     const modelError = validateWorkerModel('agent', provider, model);
     if (modelError) return modelError;
     const effortError = validateWorkerEffort('agent', provider, effort);
@@ -100,18 +110,24 @@ export class TaskQueue {
     const task: QueueTask = {
       id: randomBytes(6).toString('hex'),
       provider,
+      ...(permission && { permission }),
       model: takesModel(provider) ? model : undefined,
       effort: takesEffort(provider) ? effort : undefined,
       issue,
       title: (title?.trim() || firstLine(clean)).slice(0, 120),
-      prompt: clean,
+      prompt: nativeEnabled() && isCodexEnvironment(provider) ? prompt : clean,
       addedBy: by,
       ...(owner ? { owner } : {}),
       addedAt: Date.now(),
       status: 'queued',
     };
     this.tasks.push(task);
-    this.changed();
+    if (!this.persist()) {
+      this.tasks.pop();
+      this.events.update(this.state());
+      return SAVE_ERROR;
+    }
+    this.events.update(this.state());
     this.pump();
     return undefined;
   }
@@ -154,10 +170,17 @@ export class TaskQueue {
     if (!t) return 'No such task';
     if (t.status !== 'done') return 'That task is still on the queue';
     if (t.issue !== undefined && this.tasks.some((x) => x !== t && x.issue === t.issue && x.status !== 'done')) return `Issue #${t.issue} is already on the queue`;
-    this.tasks.splice(this.tasks.indexOf(t), 1);
-    const fresh: QueueTask = { id: t.id, provider: t.provider, model: t.model, effort: t.effort, issue: t.issue, title: t.title, prompt: t.prompt, addedBy: t.addedBy, owner: t.owner, addedAt: Date.now(), status: 'queued' };
+    const index = this.tasks.indexOf(t);
+    this.tasks.splice(index, 1);
+    const fresh: QueueTask = { id: t.id, provider: t.provider, permission: t.permission, model: t.model, effort: t.effort, issue: t.issue, title: t.title, prompt: t.prompt, addedBy: t.addedBy, owner: t.owner, addedAt: Date.now(), status: 'queued' };
     this.tasks.push(fresh);
-    this.changed();
+    if (!this.persist()) {
+      this.tasks.pop();
+      this.tasks.splice(index,0,t);
+      this.events.update(this.state());
+      return SAVE_ERROR;
+    }
+    this.events.update(this.state());
     this.pump();
     return undefined;
   }
@@ -177,14 +200,23 @@ export class TaskQueue {
     this.pump();
   }
 
+  renameWorker(info: WorkerInfo) {
+    const rows = this.tasks.filter(t => t.workerId === info.id && t.workerName !== info.name);
+    for (const row of rows) row.workerName = info.name;
+    if (rows.length) this.changed();
+  }
+
   /** A worker changed. Cheap unless its status moved, which can free a slot or finish a task. */
   onWorker(info: WorkerInfo) {
     // It switched to a branch of its own (see Workers.syncBranch): its task's pull request comes from there.
     const branch = info.worktree?.branch;
     const moved = branch ? this.tasks.filter((t) => t.workerId === info.id && t.branch && t.branch !== branch) : [];
     for (const t of moved) t.branch = branch;
-    if (moved.length) this.changed();
-    if (this.lastStatus.get(info.id) === info.status) return;
+    const live = this.tasks.find(t => t.status === 'running' && t.workerId === info.id);
+    const sync = !!live && !!info.native && (live.model !== info.model || live.effort !== info.effort);
+    if (live && sync) { live.model = info.model; live.effort = info.effort; }
+    if (moved.length || sync) this.changed();
+    if (this.lastStatus.get(info.id) === info.status && !(live && info.native)) return;
     this.lastStatus.set(info.id, info.status);
     this.pump();
   }
@@ -224,6 +256,12 @@ export class TaskQueue {
       do {
         this.again = false;
         this.reconcile();
+        // A previous limit, reorder, deletion or dispatch may not yet be on disk.
+        // Retry only the state write, never an unacknowledged job or a native turn.
+        if (this.storagePending) {
+          if (!this.persist()) break;
+          this.events.update(this.state());
+        }
         this.seat();
       } while (this.again);
     } finally {
@@ -234,6 +272,7 @@ export class TaskQueue {
   shutdown() {
     this.stopped = true;
     clearInterval(this.timer);
+    if (this.storagePending) this.persist();
   }
 
   // ---------------------------------------------------------------------------
@@ -245,8 +284,15 @@ export class TaskQueue {
     for (const t of this.tasks) {
       if (t.status !== 'running' || !t.workerId) continue;
       const w = byId.get(t.workerId);
+      // An unavailable connection is not a failed turn. The original, unsent instructions
+      // remain assigned to this employee until explicitly continued or dismissed.
+      if (w?.native && (w.native.interrupted || w.native.uncertain || w.native.phase === 'connecting' ||
+          (w.native.paused && (w.native.phase !== 'connected' || w.native.lastOutcome !== w.status || w.status === 'done')))) continue;
       if (!w) this.finish(t, 'killed');
-      else if (FINISHED.has(w.status)) done = this.finish(t, w.status === 'done' ? 'done' : 'exited') || done;
+      else if (FINISHED.has(w.status)) {
+        const outcome = w.status === 'done' || w.status === 'failed' || w.status === 'cancelled' ? w.status : 'exited';
+        done = this.finish(t, outcome) || done;
+      }
       else continue;
       changed = true;
     }
@@ -266,6 +312,8 @@ export class TaskQueue {
       this.events.toast(`📋 ${who} finished ${label(t)}`, 'info');
       // The worker most likely just opened the PR; go and link it.
       this.events.refreshGitHub();
+    } else if (outcome === 'failed' || outcome === 'cancelled') {
+      this.events.toast(`📋 ${who} · ${outcome === 'failed' ? 'Task failed' : 'Task cancelled'} · ${label(t)}`, outcome === 'failed' ? 'error' : 'warn');
     } else if (outcome === 'exited') this.events.toast(`📋 ${who} stopped before finishing ${label(t)} — requeue it from the queue board`, 'warn');
     return outcome === 'done';
   }
@@ -293,6 +341,7 @@ export class TaskQueue {
     const pick = this.recyclable();
     if (!pick) return undefined;
     const done = this.workers.kill(pick.w.id);
+    if (this.workers.deskOccupied(pick.w.deskId)) return undefined;
     this.events.toast(`📋 ${pick.w.name} went home after ${label(pick.t)} to make room for the next task`, 'info');
     void done.then(({ note, error }) => {
       if (note) this.events.toast(note, 'info');
@@ -307,7 +356,7 @@ export class TaskQueue {
     return this.tasks
       .filter((t) => t.status === 'done' && t.workerId && byId.has(t.workerId))
       .map((t) => ({ t, w: byId.get(t.workerId!)! }))
-      .filter(({ w }) => FINISHED.has(w.status) && w.viewers.length === 0)
+      .filter(({ w }) => FINISHED.has(w.status) && !needsRecovery(w) && w.viewers.length === 0)
       .sort((a, b) => Number(!!b.t.pr) - Number(!!a.t.pr) || (a.t.finishedAt ?? 0) - (b.t.finishedAt ?? 0))[0];
   }
 
@@ -331,12 +380,31 @@ export class TaskQueue {
         void fetching.then(() => this.pump());
         break;
       }
+      // Persist the worker ID before the native worker can receive a prompt. If the
+      // office crashes during hiring, restore can match the same desk or flag an interrupted
+      // assignment. An unconfirmed handoff must never return to the auto-start queue.
+      const native = nativeEnabled() && isCodexEnvironment(t.provider ?? this.workers.defaultProvider);
+      if (native) {
+        do { t.workerId = randomBytes(6).toString('hex'); } while (this.workers.list().some(w => w.id === t.workerId));
+        t.status = 'running';
+        t.startedAt = Date.now();
+        if (!this.persist()) {
+          t.status = 'queued';
+          t.startedAt = t.workerId = undefined;
+          this.events.update(this.state());
+          break;
+        }
+      }
       const desk = free ?? this.recycleDesk();
-      if (!desk) break;
+      if (!desk) {
+        if (native) { t.status = 'queued'; t.startedAt = t.workerId = undefined; this.changed(); }
+        break;
+      }
       const note = this.useWorktree ? this.events.worktreeNote?.() ?? PROMPTS['queue.worktree'].text : '';
-      const r = this.workers.spawn(desk, `${t.addedBy} (queue)`, note ? `${t.prompt}\n\n${note}` : t.prompt, this.useWorktree, 'agent', t.provider ?? this.workers.defaultProvider, t.model, t.effort, undefined, t.owner);
+      const r = this.workers.spawn(desk, `${t.addedBy} (queue)`, note ? `${t.prompt}\n\n${note}` : t.prompt, this.useWorktree, 'agent', t.provider ?? this.workers.defaultProvider, t.model, t.effort, undefined, t.owner, undefined, undefined, t.permission ? { permission: t.permission } : undefined, native ? t.workerId : undefined);
       changed = true;
       if (typeof r === 'string') {
+        t.workerId = undefined;
         t.status = 'done';
         t.outcome = 'failed';
         t.error = r;
@@ -369,9 +437,13 @@ export class TaskQueue {
 
   private persist() {
     try {
-      writeFileSync(this.statePath, JSON.stringify({ maxWorkers: this.maxWorkers, tasks: this.tasks }, null, 2), { mode: 0o600 });
+      saveState(this.statePath, { maxWorkers: this.maxWorkers, tasks: this.tasks });
+      this.storagePending = false;
+      return true;
     } catch {
-      // disk issues shouldn't take the office down
+      if (!this.storagePending) this.events.toast(SAVE_ERROR, 'error');
+      this.storagePending = true;
+      return false;
     }
   }
 
@@ -380,12 +452,19 @@ export class TaskQueue {
     try {
       const saved = JSON.parse(readFileSync(this.statePath, 'utf8')) as { maxWorkers?: number; tasks?: Partial<QueueTask>[] };
       if (typeof saved.maxWorkers === 'number' && Number.isFinite(saved.maxWorkers)) this.maxWorkers = Math.max(0, Math.min(SEATS.length, Math.floor(saved.maxWorkers)));
-      for (const s of saved.tasks ?? []) {
-        if (typeof s.id !== 'string' || typeof s.prompt !== 'string' || typeof s.title !== 'string') continue;
+      if (!Array.isArray(saved.tasks)) throw new Error();
+      const seen = new Set<string>();
+      for (const s of saved.tasks) {
+        if (!s || typeof s.id !== 'string' || !s.id || seen.has(s.id) || typeof s.prompt !== 'string' || typeof s.title !== 'string' ||
+            (s.provider !== undefined && !isAgentProvider(s.provider)) ||
+            (s.status !== undefined && !['running', 'done', 'queued'].includes(s.status)) ||
+            (s.permission !== undefined && (!isPermission(s.permission) || String(s.permission) === 'full' || !isCodexEnvironment(s.provider)))) throw new Error();
+        seen.add(s.id);
         const provider = isAgentProvider(s.provider) ? s.provider : this.workers.defaultProvider;
         const t: QueueTask = {
           id: s.id,
           provider,
+          permission: isPermission(s.permission) && String(s.permission) !== 'full' ? s.permission : undefined,
           model: savedModel(provider, s.model),
           effort: savedEffort(provider, s.effort),
           issue: typeof s.issue === 'number' ? s.issue : undefined,
@@ -404,8 +483,12 @@ export class TaskQueue {
           error: s.error,
           pr: s.pr,
         };
-        // Whatever was running died with the old office process; its worker comes back asleep at best.
-        if (t.status === 'running') {
+        // Native desks reconcile their last real turn after reconnecting.
+        const worker = t.workerId ? this.workers.list().find(w => w.id === t.workerId) : undefined;
+        if (worker) t.workerName = worker.name;
+        const assigned = t.status === 'running' && worker?.native && worker.provider === provider;
+        if (assigned) t.branch ??= worker.worktree?.branch;
+        if (t.status === 'running' && !assigned) {
           t.status = 'done';
           t.outcome = 'exited';
           t.finishedAt = Date.now();
@@ -414,7 +497,7 @@ export class TaskQueue {
         this.tasks.push(t);
       }
     } catch {
-      // corrupt state file: start with an empty queue
+      throw new Error('無法載入 queue.json，原檔已保留。請先檢查佇列格式。');
     }
   }
 }

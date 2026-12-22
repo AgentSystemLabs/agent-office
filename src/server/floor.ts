@@ -2,10 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { ChangesState, FloorInfo, PeerInfo, ProjectInfo, ServerMsg, WorkerInfo } from '../shared/protocol.js';
-import { isBusy } from '../shared/status.js';
+import { isBusy, needsRecovery } from '../shared/status.js';
 import { DESK_BY_ID } from '../shared/layout.js';
 import type { FloorDef } from './building.js';
 import { excludeFromGit } from './config.js';
+import { defaultFolder } from './native/history.js';
+import { nativeEnabled } from './native/rpc.js';
 import { agentProviders, configuredProvider } from './agents.js';
 import { WorkerManager, workedMs, type HookEnv, type RunAs } from './workers.js';
 import { GitHub, MergeWatch } from './github.js';
@@ -99,7 +101,8 @@ export function projectInfo(dir: string, name: string, agentCmd: string, agentAr
     branch: git(['rev-parse', '--abbrev-ref', 'HEAD']),
     remote: git(['remote', 'get-url', 'origin']),
     agentCmd: [agentCmd, ...agentArgs].join(' '),
-    defaultProvider: configuredProvider(agentCmd),
+    ...(nativeEnabled() && { nativeCodex: true }),
+    defaultProvider: nativeEnabled() ? 'codex-plus' : configuredProvider(agentCmd),
     agentProviders: agentProviders(configuredProvider(agentCmd)),
   };
 }
@@ -173,8 +176,15 @@ export class Floor {
       ctx.agentArgs,
       ctx.hook,
       {
-        update: (worker) => {
+        update: (worker, profileOnly) => {
           ctx.emit(this, { t: 'worker.update', worker });
+          // A profile edit is never a turn transition. Do not pump jobs or retire a desk.
+          if (profileOnly) {
+            this.queue?.renameWorker(worker);
+            this.meetings?.renameWorker(worker);
+            ctx.workerChanged(this, worker);
+            return;
+          }
           // Still being built: the first updates come from waking the workers already at their desks.
           this.queue?.onWorker(worker);
           this.meetings?.onWorker(worker);
@@ -248,8 +258,10 @@ export class Floor {
 
     // Meetings seat their own workers round the meeting room's table and run them round by round.
     const workers = this.workers;
+    const project = nativeEnabled() ? defaultFolder(def.dir) : def.dir;
+    const meetingDir = project !== def.dir && !this.project.branch ? path.join(project, 'Meetings') : def.dir;
     this.meetings = new MeetingRoom(
-      def.dir,
+      meetingDir,
       dataDir,
       {
         defaultProvider: this.workers.defaultProvider,
@@ -257,9 +269,15 @@ export class Floor {
           return workers.officeDefault;
         },
         list: () => this.workers.list(),
-        seat: (deskId, by, prompt, provider, model, effort, meeting, owner) => this.workers.spawn(deskId, by, prompt, false, 'agent', provider, model, effort, meeting, owner),
+        seat: (deskId, by, prompt, provider, model, effort, meeting, owner, permission) => this.workers.spawn(
+          deskId, by, prompt, false, 'agent', provider, model, effort,
+          meetingDir === def.dir ? meeting : { ...meeting, folder: meetingDir }, owner, [], undefined, permission ? {permission} : undefined),
         prompt: (id, text, by) => this.workers.prompt(id, text, by),
-        write: (id, data, by) => this.workers.write(id, data, by),
+        write: (id, data, by) => {
+          const desk = this.workers.nativeDesk(id);
+          if (!desk) this.workers.write(id, data, by);
+          else if (data === '\x1b') void desk.command({ action: 'cancel', worker: id }).catch(() => {});
+        },
         kill: (id) => this.workers.kill(id),
       },
       this.project.branch ? new Worktrees(def.dir) : undefined,
@@ -282,6 +300,10 @@ export class Floor {
       (workerId, repo) => {
         const w = this.workers.get(workerId);
         if (!w) return undefined;
+        if (!repo && w.native && !w.worktree) {
+          if (!w.native.effective || !w.native.cwd) return undefined;
+          return { name: w.name, cwd: w.native.cwd, rel: '' };
+        }
         if (!repo) return { name: w.name, cwd: w.worktree ? path.join(def.dir, w.worktree.path) : def.dir, rel: w.worktree?.path ?? '', worktreeBase: w.worktree?.base };
         // One of the other floors' repositories it works in: diffed against, and PRs opened against, that floor's branch.
         const r = w.repos?.find((x) => x.floor === repo);
@@ -346,7 +368,7 @@ export class Floor {
         this.landing.add(worker.id);
         void this.workers.holdsWork(worker.id, head, heads).catch(() => true).then((held) => {
           this.landing.delete(worker.id);
-          if (!held && this.workers.get(worker.id) === worker) this.goHome(worker, `its pull requests merged (${landed.prs?.join(', ')})`, head, heads);
+          if (!held && this.workers.get(worker.id) === worker && !isBusy(worker.status) && !needsRecovery(worker) && !worker.viewers.length) this.goHome(worker, `its pull requests merged (${landed.prs?.join(', ')})`, head, heads);
         });
       }
     }, LANDED_DELAY_MS);
@@ -373,7 +395,7 @@ export class Floor {
 
   private goHome(worker: WorkerInfo, why: string, head?: string, heads?: Record<string, string | undefined>) {
     const done = this.workers.kill(worker.id, undefined, head, heads);
-    this.ctx.toast(this, `🏠 ${worker.name} went home: ${why}`);
+    if (!this.workers.get(worker.id)) this.ctx.toast(this, `🏠 ${worker.name} went home: ${why}`);
     void done.then(({ note, error }) => {
       if (note) this.ctx.toast(this, note);
       if (error) this.ctx.toast(this, error, 'warn');

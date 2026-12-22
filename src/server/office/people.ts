@@ -1,3 +1,4 @@
+import { nativeEnabled } from '../native/rpc.js';
 import type { Accounts } from '../accounts.js';
 import type { Me } from '../../shared/protocol.js';
 import type { Ctx, People } from './context.js';
@@ -30,6 +31,10 @@ export function people(ctx: Ctx): People {
         continue;
       }
       const me = meOf(c.accountId);
+      if (nativeEnabled() && !me.admin) {
+        signOut(c);
+        continue;
+      }
       if (me.admin !== c.admin) {
         c.admin = me.admin;
         ctx.sendTo(c, { t: 'me', me });

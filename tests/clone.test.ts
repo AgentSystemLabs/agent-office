@@ -1,7 +1,8 @@
 import test from 'node:test';
+import { fixtureCommand } from './support/fixture-command.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Building, type FloorDef } from '../src/server/building.js';
@@ -10,26 +11,35 @@ import { parseProgress, whyCloneFailed } from '../src/server/clone.js';
 // A stand-in for gh: `repo view` and `repo clone` from bare repositories in $FAKE_GH_REPOS. It says
 // how far along it is the way git does, can wait first ($FAKE_GH_DELAY), hang ($FAKE_GH_HANG) or
 // fail the way ssh does ($FAKE_GH_FAIL).
-const FAKE_GH = `#!/bin/sh
-case "$1 $2" in
-  "repo view")
-    [ -d "$FAKE_GH_REPOS/$3.git" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; }
-    echo "{\\"nameWithOwner\\":\\"$3\\",\\"isEmpty\\":false}"
-    ;;
-  "repo clone")
-    name="$3"; dest="$4"
-    printf "Cloning into '%s'...\\n" "$dest" >&2
-    [ -n "$FAKE_GH_FAIL" ] && { echo "$FAKE_GH_FAIL" >&2; echo "fatal: Could not read from remote repository." >&2; exit 128; }
-    [ -n "$FAKE_GH_HANG" ] && exec sleep 600
-    printf "Receiving objects:  42%% (42/100), 1.00 MiB | 512.00 KiB/s\\r" >&2
-    [ -n "$FAKE_GH_DELAY" ] && sleep "$FAKE_GH_DELAY"
-    git clone -q "$FAKE_GH_REPOS/$name.git" "$dest" || exit 1
-    git -C "$dest" remote set-url origin "https://github.com/$name.git"
-    ;;
-esac
+const FAKE_GH = String.raw`
+const { spawnSync } = require('node:child_process');
+const { existsSync } = require('node:fs');
+const path = require('node:path');
+const [, , action, verb, repo, dest] = process.argv;
+const upstream = path.join(process.env.FAKE_GH_REPOS, repo + '.git');
+if (action === 'repo' && verb === 'view') {
+  if (!existsSync(upstream)) process.exit(1);
+  process.stdout.write(JSON.stringify({ nameWithOwner: repo, isEmpty: false }));
+} else if (action === 'repo' && verb === 'clone') {
+  process.stderr.write("Cloning into '" + dest + "'...\n");
+  if (process.env.FAKE_GH_FAIL) {
+    process.stderr.write(process.env.FAKE_GH_FAIL + '\nfatal: Could not read from remote repository.\n');
+    process.exit(128);
+  }
+  if (process.env.FAKE_GH_HANG) {
+    setInterval(() => {}, 60000);
+  } else {
+    process.stderr.write('Receiving objects:  42% (42/100), 1.00 MiB | 512.00 KiB/s\r');
+    setTimeout(() => {
+      const git = args => spawnSync('git', args, { stdio: 'inherit' }).status;
+      if (git(['clone', '-q', upstream, dest]) !== 0) process.exit(1);
+      process.exit(git(['-C', dest, 'remote', 'set-url', 'origin', 'https://github.com/' + repo + '.git']) ?? 1);
+    }, Number(process.env.FAKE_GH_DELAY ?? '0') * 1000);
+  }
+} else process.exit(1);
 `;
 
-const fast = { clone: { tickMs: 50, stallMs: 1500 } };
+const fast = { clone: { tickMs: 50, stallMs: process.platform === 'win32' ? 3500 : 1500 } };
 
 function office(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'agent-office-clone-'));
@@ -37,19 +47,19 @@ function office(t: { after(fn: () => void): void }) {
   t.after(() => {
     for (const pid of pids) {
       try {
-        process.kill(-pid, 'SIGKILL');
+        process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
       } catch {
         // gone
       }
     }
-    rmSync(root, { recursive: true, force: true });
+    // On Windows a stopped child can retain its working directory until the process handle closes.
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 80 });
   });
   const dataDir = path.join(root, '.agent-office');
   mkdirSync(dataDir);
   const bin = path.join(root, 'bin');
   mkdirSync(bin);
-  writeFileSync(path.join(bin, 'gh'), FAKE_GH);
-  chmodSync(path.join(bin, 'gh'), 0o755);
+  fixtureCommand(path.join(bin, 'gh'), FAKE_GH);
   const repos = path.join(root, 'github');
   // acme/game on "GitHub", with a commit.
   const work = path.join(root, 'work');
@@ -155,7 +165,7 @@ test('a clone can be stopped by an admin or whoever added it', async (t) => {
 
 test('a restart mid-clone picks the clone back up, and it becomes its floor', async (t) => {
   const { dataDir, projects, saved, running } = office(t);
-  process.env.FAKE_GH_DELAY = '1';
+  process.env.FAKE_GH_DELAY = process.platform === 'win32' ? '2' : '1';
   const first = new Building(dataDir, projects, fast);
   void first.add('acme/game', 'Sam', () => {});
   await running();

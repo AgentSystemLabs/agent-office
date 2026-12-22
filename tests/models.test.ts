@@ -80,7 +80,7 @@ test('Codex catalogue lists the models its own picker shows, by name, with the e
     return { stdout, stderr: '' };
   };
   assert.deepEqual(await fetchCodexModels('/custom/codex', '/project', runner), [
-    { id: 'gpt-6-astra', name: 'GPT-6-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'gpt-6-astra', name: 'GPT-6-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
     { id: 'gpt-5.5', name: 'GPT-5.5', efforts: ['low', 'medium', 'high', 'xhigh'] },
     { id: 'gpt-oss:20b' },
   ]);

@@ -1,3 +1,4 @@
+import { ui as localText } from './language';
 import './markdown.css';
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -24,7 +25,7 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   }
 });
 
-const ALERTS: Record<string, string> = { NOTE: 'ℹ️ Note', TIP: '💡 Tip', IMPORTANT: '❗ Important', WARNING: '⚠️ Warning', CAUTION: '🛑 Caution' };
+const ALERTS: Record<string, string> = { NOTE: localText('ℹ️ Note'), TIP: localText('💡 Tip'), IMPORTANT: localText('❗ Important'), WARNING: localText('⚠️ Warning'), CAUTION: localText('🛑 Caution') };
 
 /** `> [!NOTE]` blockquotes become callouts, as on GitHub. */
 function alerts(root: HTMLElement) {
@@ -94,7 +95,7 @@ function sanitized(html: string): DocumentFragment {
 export function markdown(src: string, itemUrl?: string): HTMLElement {
   const el = h('div.md');
   if (!src.trim()) {
-    el.append(h('p.none', {}, 'No description provided.'));
+    el.append(h('p.none', {}, localText('No description provided.')));
     return el;
   }
   el.append(sanitized(md.parse(src, { async: false }) as string));

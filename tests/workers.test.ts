@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { fixtureCommand, removeFixtureAfterSuite } from './support/fixture-command.js';
 import assert from 'node:assert/strict';
-import { accessSync, appendFileSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -41,7 +42,6 @@ type Fixture = {
   cursor: string;
   custom: string;
   read(): Invocation[];
-  close(): void;
 };
 
 /** Keep provider CLIs in this test fixture from seeing a user's config or credentials. */
@@ -94,7 +94,7 @@ const fakeAgent = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const log = process.env.FAKE_AGENT_LOG;
-const kind = path.basename(process.argv[1]);
+const kind = path.basename(process.argv[1], '.cjs');
 const args = process.argv.slice(2);
 const record = (extra = {}) => fs.appendFileSync(log, JSON.stringify({
   kind,
@@ -130,33 +130,26 @@ const delay = Number(process.env.FAKE_AGENT_EXIT_MS || 0);
 if (delay > 0) setTimeout(() => process.exit(0), delay).unref();
 `;
 
+function officeCommandHelp(file: string): string {
+  if (process.platform !== 'win32') return execFileSync(file, ['--help'], { encoding: 'utf8' });
+  return execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'call', file + '.cmd', '--help'], { encoding: 'utf8' });
+}
+
 function fixture(): Fixture {
   const root = mkdtempSync(path.join(tmpdir(), 'agent-office-workers-'));
+  removeFixtureAfterSuite(root);
   const data = path.join(root, 'data');
   const bin = path.join(root, 'bin');
   const log = path.join(root, 'invocations.jsonl');
-  const claude = path.join(bin, 'claude');
-  const opencode = path.join(bin, 'opencode');
-  const custom = path.join(bin, 'custom-agent');
-  const codex = path.join(bin, 'codex');
-  const grok = path.join(bin, 'grok');
-  const muse = path.join(bin, 'muse');
-  const cursor = path.join(bin, 'cursor-agent');
   mkdirSync(data, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  writeFileSync(claude, fakeAgent, { mode: 0o700 });
-  writeFileSync(opencode, fakeAgent, { mode: 0o700 });
-  writeFileSync(custom, fakeAgent, { mode: 0o700 });
-  writeFileSync(codex, fakeAgent, { mode: 0o700 });
-  writeFileSync(grok, fakeAgent, { mode: 0o700 });
-  writeFileSync(muse, fakeAgent, { mode: 0o700 });
-  writeFileSync(cursor, fakeAgent, { mode: 0o700 });
-  chmodSync(claude, 0o700);
-  chmodSync(opencode, 0o700);
-  chmodSync(custom, 0o700);
-  chmodSync(grok, 0o700);
-  chmodSync(muse, 0o700);
-  chmodSync(cursor, 0o700);
+  const claude = fixtureCommand(path.join(bin, 'claude'), fakeAgent);
+  const opencode = fixtureCommand(path.join(bin, 'opencode'), fakeAgent);
+  const custom = fixtureCommand(path.join(bin, 'custom-agent'), fakeAgent);
+  const codex = fixtureCommand(path.join(bin, 'codex'), fakeAgent);
+  const grok = fixtureCommand(path.join(bin, 'grok'), fakeAgent);
+  const muse = fixtureCommand(path.join(bin, 'muse'), fakeAgent);
+  const cursor = fixtureCommand(path.join(bin, 'cursor-agent'), fakeAgent);
   writeFileSync(log, '');
   return {
     root,
@@ -172,9 +165,6 @@ function fixture(): Fixture {
     read() {
       if (!existsSync(log)) return [];
       return readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Invocation);
-    },
-    close() {
-      rmSync(root, { recursive: true, force: true });
     },
   };
 }
@@ -225,7 +215,6 @@ test('Claude workers use the configured executable, pass prompts and resume ids,
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.claude, updates);
@@ -280,7 +269,6 @@ test('OpenCode workers use OpenCode-only hooks/config, never invoke Claude namin
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.opencode, updates);
@@ -372,7 +360,6 @@ test('OpenCode model overrides configured model flags on first launch and is omi
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.opencode, updates, ['--model', 'old/model', '--keep', 'yes', '-m', 'older/model']);
@@ -409,7 +396,6 @@ test('OpenCode keeps configured model flags when no explicit model is selected, 
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.opencode, updates, ['--model', 'configured/model', '--keep', 'yes']);
@@ -434,7 +420,6 @@ test('OpenCode keeps configured model flags when no explicit model is selected, 
 
 test('workers reject models for providers that cannot select one and malformed model ids', (t) => {
   const f = fixture();
-  t.after(() => f.close());
   const workers = manager(f, f.claude, []);
   t.after(() => workers.shutdown());
   assert.match(workers.spawn('desk-1', 'test', 'bad', false, 'agent', 'claude', 'openai/gpt-5') as string, /model/i);
@@ -447,7 +432,6 @@ test('workers reject models for providers that cannot select one and malformed m
 
 test('workers reject reasoning effort for providers without one and unknown levels', (t) => {
   const f = fixture();
-  t.after(() => f.close());
   const workers = manager(f, f.claude, []);
   t.after(() => workers.shutdown());
   assert.match(workers.spawn('desk-1', 'test', 'bad', false, 'agent', 'claude', undefined, 'overdrive' as any) as string, /effort/i);
@@ -469,7 +453,6 @@ test('an explicit Claude model/effort overrides --agent-args and persists across
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.claude, updates, ['--model', 'opus']);
@@ -512,7 +495,6 @@ test('a worker hired on Fable launches with --model fable and keeps it across a 
   t.after(() => {
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
 
   const workers = manager(f, f.claude, [], ['--model', 'opus']);
@@ -533,7 +515,6 @@ test('a worker hired on Fable launches with --model fable and keeps it across a 
 
 test('provider and hook boundaries reject invalid combinations', async (t) => {
   const f = fixture();
-  t.after(() => f.close());
   const updates: WorkerInfo[] = [];
   const previousLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
@@ -562,7 +543,6 @@ test('provider and hook boundaries reject invalid combinations', async (t) => {
     customWorkers.shutdown();
     if (customPreviousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = customPreviousLog;
-    customFixture.close();
   });
   assert.equal(customWorkers.defaultProvider, 'custom');
   const custom = customWorkers.spawn('desk-4', 'test', 'custom wrapper task');
@@ -580,7 +560,7 @@ test('OpenCode usage snapshots replace totals, persist across restart, and never
   isolateProviderEnvironment(f, t);
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const book = ledger(f.data);
   const workers = new WorkerManager(f.root, f.data, f.opencode, [], { url: 'http://127.0.0.1:1', token: '' }, events([]), book);
   t.after(() => workers.shutdown());
@@ -621,7 +601,7 @@ test('Codex workers preserve native approvals, follow authenticated root hooks, 
   isolateProviderEnvironment(f, t);
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const book = ledger(f.data);
   const workers = new WorkerManager(f.root, f.data, f.claude, ['--claude-only'], { url: 'http://127.0.0.1:1', token: '' }, events([]), book);
   t.after(() => workers.shutdown());
@@ -631,13 +611,17 @@ test('Codex workers preserve native approvals, follow authenticated root hooks, 
   const first = calls.find(r => r.kind === 'codex')!;
   const token = first.env.hookToken!;
   assert.equal(worker.status, 'starting');
+  assert.match(workers.prompt(worker.id, 'do not submit') ?? '', /Open the terminal/);
   assert.ok(first.args.includes('--no-alt-screen'));
   // The office's MCP server, with the office's variables passed on to it, which Codex doesn't do unasked.
   assert.ok(first.args.some((a) => a.startsWith('mcp_servers.agent-office.args=') && a.includes('office-workers.js')));
   assert.ok(first.args.includes('mcp_servers.agent-office.env_vars=["AGENT_OFFICE_HOOK_URL","AGENT_OFFICE_WORKER_ID","AGENT_OFFICE_HOOK_TOKEN"]'));
   assert.deepEqual(first.args.slice(-2), ['--', '- fix the login']);
   assert.equal(first.args.some(a => /bypass|--yolo|--claude-only|--settings/.test(a)), false);
-  assert.equal(first.args.filter(a => a.startsWith('hooks.')).length, 7);
+  assert.deepEqual(first.args.filter(a => a.startsWith('hooks.')).map(a => a.split('=')[0]), [
+    'hooks.SessionStart', 'hooks.UserPromptSubmit', 'hooks.PreToolUse', 'hooks.PostToolUse',
+    'hooks.PermissionRequest', 'hooks.Stop', 'hooks.Interrupt',
+  ]);
   assert.equal(calls.some(r => r.kind === 'claude'), false);
   const hook = (event: string, extra = {}) => workers.handleCodexHook(worker.id, token, event, { session_id: 'codex-root', ...extra });
   assert.equal(workers.handleCodexHook(worker.id, 'wrong', 'SessionStart', { session_id: 'codex-root' }), false);
@@ -650,13 +634,25 @@ test('Codex workers preserve native approvals, follow authenticated root hooks, 
   assert.equal(hook('PermissionRequest', { tool_name: 'exec_command' }), true);
   assert.equal(hook('PostToolUse', { tool_name: 'read_file', tool_use_id: 'call-other' }), true);
   assert.equal(worker.status, 'needs_input');
-  assert.equal(worker.status, 'needs_input');
+  assert.ok(worker.waitingSince);
+  assert.match(workers.prompt(worker.id, 'do not submit') ?? '', /Open the terminal/);
   assert.equal(hook('Stop', { agent_id: 'child' }), false);
   assert.equal(worker.status, 'needs_input');
   assert.equal(hook('PostToolUse', { tool_name: 'exec_command', tool_use_id: 'call-permission' }), true);
   assert.equal(worker.status, 'working');
   assert.equal(hook('Stop'), true);
   assert.equal(worker.status, 'done');
+  assert.equal(worker.activity, undefined);
+  assert.equal(hook('PermissionRequest', { tool_name: 'Bash' }), false);
+  assert.equal(worker.status, 'done');
+  assert.equal(hook('UserPromptSubmit', { prompt: 'a failing task' }), true);
+  assert.equal(hook('StopFailure'), true);
+  assert.equal(worker.status, 'failed');
+  assert.equal(worker.waitingSince, undefined);
+  assert.equal(hook('UserPromptSubmit', { prompt: 'cancel me' }), true);
+  assert.equal(hook('StopCancelled'), true);
+  assert.equal(worker.status, 'cancelled');
+  assert.equal(worker.acked, true);
   assert.equal(workers.handleHook(worker.id, token, 'Stop', { session_id: 'claude' }), false);
   assert.equal(workers.handleOpenCodeHook(worker.id, token, { type: 'session', sessionId: 'oc', status: 'starting' }), false);
   assert.equal(worker.sessionId, 'codex-root');
@@ -682,7 +678,7 @@ test('a Codex board agent stops needing input when the permission tool finishes 
   isolateProviderEnvironment(f, t);
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const workers = manager(f, f.codex, [], []);
   t.after(() => workers.shutdown());
 
@@ -713,7 +709,7 @@ test('Grok workers isolate GROK_HOME, follow authenticated hooks, and resume the
   isolateProviderEnvironment(f, t);
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const book = ledger(f.data);
   const workers = new WorkerManager(f.root, f.data, f.claude, ['--claude-only'], { url: 'http://127.0.0.1:1', token: '' }, events([]), book);
   t.after(() => workers.shutdown());
@@ -783,7 +779,6 @@ test('Muse workers isolate XDG, follow authenticated hooks, resume by uuid, and 
   t.after(() => {
     if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog;
     delete process.env.FAKE_AGENT_EXIT_MS;
-    f.close();
   });
   const book = ledger(f.data);
   const workers = new WorkerManager(f.root, f.data, f.claude, ['--claude-only'], { url: 'http://127.0.0.1:1', token: '' }, events([]), book);
@@ -871,7 +866,6 @@ test('Cursor workers keep their hooks in their folder, follow them, and resume t
   t.after(() => {
     if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog;
     delete process.env.FAKE_AGENT_EXIT_MS;
-    f.close();
   });
   const hooksFile = path.join(f.root, '.cursor', 'hooks.json');
   const entries = () => (existsSync(hooksFile) ? (JSON.parse(readFileSync(hooksFile, 'utf8')) as { hooks: Record<string, { command: string }[]> }).hooks : undefined);
@@ -959,7 +953,7 @@ test('Codex token snapshots survive restart, preserve permissions, and stay outs
   process.env.CODEX_HOME = 'relative-codex-home';
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const book = ledger(f.data);
   const workers = new WorkerManager(f.root, f.data, f.codex, [], { url: 'http://127.0.0.1:1', token: '' }, events([]), book);
   t.after(() => workers.shutdown());
@@ -1019,7 +1013,6 @@ test('a board agent is hired with its brief on the first prompt, then prompted, 
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   const workers = manager(f, f.claude, updates);
   t.after(() => workers.shutdown());
@@ -1081,7 +1074,6 @@ test('a worker nobody picked a model for starts on the office default, and a boa
   t.after(() => {
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   const prompts: PromptSource = {
     text: (id) => (id === 'station.issues' ? 'You triage issues. The request:' : PROMPTS[id].text),
@@ -1122,7 +1114,6 @@ test('the queue agent is launched without file-editing tools, and board agents g
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   const workers = manager(f, f.claude, updates);
   t.after(() => workers.shutdown());
@@ -1136,7 +1127,7 @@ test('the queue agent is launched without file-editing tools, and board agents g
 
   // The command is there, and runs the shipped script with the office's own node.
   accessSync(path.join(bin, 'office-queue'), constants.X_OK);
-  assert.match(execFileSync(path.join(bin, 'office-queue'), ['--help'], { encoding: 'utf8' }), /office-queue add --title/);
+  assert.match(officeCommandHelp(path.join(bin, 'office-queue')), /office-queue add --title/);
 
   const hired = workers.station('station-queue', 'Ada', 'Fix the typo in the README');
   assert.equal(typeof hired, 'object');
@@ -1179,14 +1170,13 @@ test("every Claude worker gets the office's MCP server, and office-workers on it
   t.after(() => {
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   const workers = manager(f, f.claude, []);
   t.after(() => workers.shutdown());
 
   const bin = path.join(f.data, 'bin');
   accessSync(path.join(bin, 'office-workers'), constants.X_OK);
-  assert.match(execFileSync(path.join(bin, 'office-workers'), ['--help'], { encoding: 'utf8' }), /office-workers home --merged/);
+  assert.match(officeCommandHelp(path.join(bin, 'office-workers')), /office-workers home --merged/);
   // Claude Code's --mcp-config: the shipped script, run as an MCP server by the office's own node.
   const config = path.join(f.data, 'agent-office-mcp.json');
   const server = JSON.parse(readFileSync(config, 'utf8')).mcpServers['agent-office'];
@@ -1220,7 +1210,6 @@ test('a Claude worker acts out its latest tool call, and puts its head in its ha
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   const workers = manager(f, f.claude, []);
   t.after(() => workers.shutdown());
@@ -1278,7 +1267,6 @@ test('a Claude worker that opens a pull request itself has it as its own', async
     else process.env.FAKE_AGENT_EXIT_MS = previousExit;
     if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
   });
   execFileSync('git', ['init', '-q'], { cwd: f.root });
   execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/app.git'], { cwd: f.root });
@@ -1327,7 +1315,7 @@ test('a worker is stamped with when it started waiting on someone, afresh each t
   isolateProviderEnvironment(f, t);
   const oldLog = process.env.FAKE_AGENT_LOG;
   process.env.FAKE_AGENT_LOG = f.log;
-  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; f.close(); });
+  t.after(() => { if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG; else process.env.FAKE_AGENT_LOG = oldLog; });
   const workers = manager(f, f.claude, []);
   t.after(() => workers.shutdown());
   const worker = workers.spawn('desk-1', 'test', 'fix the login');
@@ -1364,7 +1352,6 @@ function carryOnFixture(t: { after(fn: () => void): void }) {
   t.after(() => {
     if (oldLog === undefined) delete process.env.FAKE_AGENT_LOG;
     else process.env.FAKE_AGENT_LOG = oldLog;
-    f.close();
   });
   return f;
 }
@@ -1408,7 +1395,9 @@ test('a restart that takes a mid-turn worker down resumes it with continue; a fi
   assert.equal(promptOf(of('finished')), undefined);
 });
 
-test('a worker whose terminal outlives the office is picked back up mid-turn, not relaunched or told to continue', async (t) => {
+test('a worker whose terminal outlives the office is picked back up mid-turn, not relaunched or told to continue', {
+  skip: process.platform === 'win32' && 'Windows restores the conversation in a new terminal; the detached PTY host is Unix only',
+}, async (t) => {
   const f = carryOnFixture(t);
   const before = manager(f, f.claude, []);
   await before.start();
@@ -1470,7 +1459,10 @@ test('a worktree worker that makes its own branch is followed there: O finds the
   git(f.root, 'add', 'a.txt');
   git(f.root, 'commit', '-qm', 'init');
   // GitHub has one open pull request, from the branch the worker is about to make.
-  writeFileSync(path.join(path.dirname(f.claude), 'gh'), `#!/bin/sh\ncase "$*" in *"--head fix-x "*) echo '[{"number":242,"url":"https://github.com/o/r/pull/242"}]';; *) echo '[]';; esac\n`, { mode: 0o700 });
+  fixtureCommand(path.join(path.dirname(f.claude), 'gh'), [
+    "const head = process.argv.indexOf('--head');",
+    "console.log(JSON.stringify(head !== -1 && process.argv[head + 1] === 'fix-x' ? [{ number: 242, url: 'https://github.com/o/r/pull/242' }] : []));",
+  ].join('\n'));
   const updates: WorkerInfo[] = [];
   const workers = manager(f, f.claude, updates);
   t.after(() => workers.shutdown());

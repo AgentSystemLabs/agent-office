@@ -1,3 +1,4 @@
+import { saveState } from './workers/state-file.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -398,8 +399,12 @@ export class Building {
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<FloorDef>[];
       const ids = new Set<string>();
-      for (const s of Array.isArray(saved) ? saved : []) {
-        if (typeof s.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(s.id) || ids.has(s.id) || typeof s.dir !== 'string' || !path.isAbsolute(s.dir)) continue;
+      if (!Array.isArray(saved)) throw new Error('floors.json');
+      for (const s of saved as Partial<FloorDef>[]) {
+        if (typeof s.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(s.id) || ids.has(s.id) || typeof s.dir !== 'string' || !path.isAbsolute(s.dir)) {
+          if (process.env.AGENT_OFFICE_LOCAL_ONLY === '1') throw new Error('floors.json');
+          continue;
+        }
         ids.add(s.id);
         this.defs.push({
           id: s.id,
@@ -412,6 +417,7 @@ export class Building {
         });
       }
     } catch (err) {
+      if (process.env.AGENT_OFFICE_LOCAL_ONLY === '1') throw new Error('floors.json 格式錯誤，已保留原檔。');
       console.error(`agent-office: ${this.file} couldn't be read, so the building starts empty: ${(err as Error).message}`);
     }
   }
@@ -450,7 +456,7 @@ export class Building {
 
   private save() {
     try {
-      writeFileSync(this.file, JSON.stringify(this.defs, null, 2), { mode: 0o600 });
+      saveState(this.file, this.defs);
     } catch (err) {
       console.error(`agent-office: couldn't save the floors: ${(err as Error).message}`);
     }
