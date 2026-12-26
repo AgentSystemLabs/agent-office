@@ -1,7 +1,7 @@
 import './settings.css';
 import type { Net } from '../net';
 import type { OfficeSound } from '../sound';
-import { SOUND_CATEGORIES, type SoundCategory } from '../sound/core';
+import { SOUND_CATEGORIES, SOUND_VOLUME_DEFAULTS, type SoundCategory } from '../sound/core';
 import { store, type NeedsYouSound, type Settings, type ViewMode } from '../state';
 import { askNotifyPermission, notifyPermission, type DesktopNotifier } from '../notify';
 import type { ThemePick, WebhookKind } from '../../shared/protocol';
@@ -124,7 +124,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     const pct = h('span.vol-pct');
     const row = h('div.volume.category', {}, slider, pct);
     const paint = () => {
-      const v = Math.round((settings.soundVolumes?.[cat] ?? 1) * 100);
+      const v = Math.round((settings.soundVolumes?.[cat] ?? SOUND_VOLUME_DEFAULTS[cat]) * 100);
       slider.value = String(v);
       slider.style.setProperty('--fill', `${v}%`);
       pct.textContent = `${v}%`;

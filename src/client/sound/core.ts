@@ -36,6 +36,18 @@ export const SOUND_CATEGORIES: readonly { id: SoundCategory; label: string }[] =
 
 export type SoundVolumes = Partial<Record<SoundCategory, number>>;
 
+/** How loud each kind of sound is until you change its slider. */
+export const SOUND_VOLUME_DEFAULTS: Record<SoundCategory, number> = {
+  ambience: 0,
+  typing: 1,
+  steps: 0.3,
+  coffee: 1,
+  outside: 1,
+  dog: 1,
+  done: 1,
+  needsYou: 1,
+};
+
 /** What AudioCore asks of the rest of the sound: see unlock. */
 export interface AudioHooks {
   /** Audio just started: the rest of the graph goes up, and whatever plays all the time starts. */
@@ -96,9 +108,9 @@ export class AudioCore {
     this.applyVolume();
   }
 
-  /** How loud one sound category is (0–1); unset or missing means full. */
+  /** How loud one sound category is (0–1); unset or missing means its default. */
   categoryLevel(id: SoundCategory): number {
-    const v = this.categoryLevels[id];
+    const v = this.categoryLevels[id] ?? SOUND_VOLUME_DEFAULTS[id];
     return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
   }
 
