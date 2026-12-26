@@ -319,10 +319,12 @@ export function openCustomCard(boardId: string, first: BoardCard, net: Net, acti
   const pill = h('span.pill');
   const meta = h('div.gh-meta');
   const bodyEl = h('div.gh-body');
+  const convEl = h('div.gh-conv');
   const descEl = h('div.gh-col');
   const commentsThread = h('div.gh-items');
 
-  bodyEl.append(descEl);
+  convEl.append(descEl);
+  bodyEl.append(convEl);
 
   const queueProvider = providerPicker(store.project, `custom-provider-${it.id}`, 'Queue on');
   const addQueueBtn = h('button.btn', { type: 'button' }, '📋 Add to queue') as HTMLButtonElement;
