@@ -5,6 +5,7 @@ import type { Net } from '../net';
 import { store } from '../state';
 import { h, openModal, timeAgo, toast } from './dom';
 import { markdown } from './markdown';
+import { commentCard } from './github/pieces';
 import { providerPicker } from './provider';
 import type { BoardActions } from './github/prompts';
 import { NOTE_COLORS, TILTS } from './boards-colors';
@@ -470,24 +471,18 @@ export function openCustomCard(boardId: string, first: BoardCard, net: Net, acti
     if (detail?.commentsList?.length) {
       commentsThread.replaceChildren();
       for (const c of detail.commentsList) {
-        const cAvatar = c.avatarUrl
-          ? (h('img.card-avatar', {
-              src: c.avatarUrl,
-              alt: '',
-              'aria-hidden': 'true',
-              onerror: (e: any) => {
-                e.target.style.display = 'none';
-              },
-            }) as HTMLImageElement)
-          : null;
-        commentsThread.append(
-          h(
-            'div.gh-item',
-            {},
-            h('div.gh-item-head', {}, cAvatar, h('b', {}, c.author), h('span', {}, `commented ${timeAgo(c.createdAt)}`)),
-            h('div.gh-item-body', {}, markdown(c.body, it.url)),
-          ),
+        const card = commentCard(
+          { id: `${it.id}:${c.createdAt}`, author: c.author, body: c.body, createdAt: c.createdAt, url: it.url },
+          it.url ?? '',
+          'commented',
         );
+        if (c.avatarUrl) {
+          const av = card.querySelector('.gh-avatar');
+          av?.replaceWith(
+            h('img.gh-avatar', { src: c.avatarUrl, alt: '', 'aria-hidden': 'true', onerror: (e: any) => e.target.remove() }),
+          );
+        }
+        commentsThread.append(card);
       }
       descEl.append(h('h3', { style: 'margin-top:20px;' }, 'Comments'), commentsThread);
     }
