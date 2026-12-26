@@ -19,7 +19,7 @@ export function ding(a: AudioCore, kind: 'done' | 'needs_input') {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
-    o.connect(g).connect(a.alerts);
+    o.connect(g).connect(a.cat(kind === 'done' ? 'done' : 'needsYou') ?? a.alerts);
     o.start(t0);
     o.stop(t0 + 0.3);
   });

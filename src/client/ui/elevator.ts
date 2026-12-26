@@ -1,6 +1,6 @@
 import './elevator.css';
 import type { CloneProgress, FloorInfo, RepoChoice, ServerMsg } from '../../shared/protocol';
-import { cloneLabel, cloneStep, floorPalette, normalizeRepo, sameRepo } from '../../shared/floors';
+import { cloneLabel, cloneStep, floorPalette, MAX_FLOORS, normalizeRepo, sameRepo } from '../../shared/floors';
 import { ROOF, ROOF_NAME } from '../../shared/rooftop';
 import type { Net } from '../net';
 import { store } from '../state';
@@ -305,7 +305,7 @@ export function openElevator(opts: ElevatorOptions): void {
     input.disabled = !!adding;
     if (!built) {
       built = true;
-      const maxFloors = store.projectsDir.maxFloors ?? 500;
+      const maxFloors = store.projectsDir.maxFloors ?? MAX_FLOORS;
       addEl.replaceChildren(
         h('h3', {}, setup && !store.floors.length ? 'Pick your first project' : '➕ Add a project'),
         h('div.repo-search', {}, input, refreshBtn),

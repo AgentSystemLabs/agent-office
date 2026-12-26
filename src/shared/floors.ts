@@ -3,8 +3,8 @@
 
 import type { CloneProgress } from './protocol.js';
 
-/** The most floors a building has. */
-export const MAX_FLOORS = 16;
+/** The most floors a building has by default; admins can raise it in Settings. */
+export const MAX_FLOORS = 1024;
 
 /** How a floor looks: its walls, their trim, and its planks. */
 export interface FloorPalette {

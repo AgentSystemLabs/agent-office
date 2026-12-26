@@ -22,7 +22,7 @@ export class Rain {
       const tone = biquad(ctx, 'lowpass', 1300, 0.5);
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      src.connect(biquad(ctx, 'highpass', 450, 0.5)).connect(tone).connect(gain).connect(this.a.ambience);
+      src.connect(biquad(ctx, 'highpass', 450, 0.5)).connect(tone).connect(gain).connect(this.a.cat('outside') ?? this.a.ambience);
       src.start();
       this.rainNodes = { gain, tone };
     }
@@ -37,7 +37,7 @@ export class Rain {
       this.nextDrip = now + rand(0.03, 0.2) / rain;
       const l = this.a.listener;
       const at = where === 'office' ? pick(this.a.windows()) : { x: l.x + rand(-4, 4), y: l.y - 1.2, z: l.z + rand(-4, 4) };
-      this.a.play(this.a.buf.drop, { at, gain: rand(0.05, 0.14), rate: rand(0.7, 1.4), ref: 1.5, rolloff: 1.3 });
+      this.a.play(this.a.buf.drop, { at, dest: this.a.cat('outside') ?? this.a.ambience, gain: rand(0.05, 0.14), rate: rand(0.7, 1.4), ref: 1.5, rolloff: 1.3 });
       this.a.count('drip');
     }
   }
@@ -61,7 +61,7 @@ export function thunder(a: AudioCore, delay: number, loud: number) {
   g.gain.exponentialRampToValueAtTime(peak * 0.35, t0 + 1.3);
   g.gain.exponentialRampToValueAtTime(peak * 0.6, t0 + 1.9);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + 4 + loud * 2.5);
-  src.connect(tone).connect(g).connect(a.ambience);
+  src.connect(tone).connect(g).connect(a.cat('outside') ?? a.ambience);
   src.start(t0, rand(0, 5));
   src.stop(t0 + 7);
   if (delay < 1) {
@@ -71,7 +71,7 @@ export function thunder(a: AudioCore, delay: number, loud: number) {
       [0.01, peak * 0.5],
       [0.25, 0],
     ]);
-    crack.connect(biquad(ctx, 'bandpass', 1800, 0.6)).connect(cg).connect(a.ambience);
+    crack.connect(biquad(ctx, 'bandpass', 1800, 0.6)).connect(cg).connect(a.cat('outside') ?? a.ambience);
     crack.start(t0);
     crack.stop(t0 + 0.3);
   }

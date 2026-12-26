@@ -176,6 +176,7 @@ export function installHud(ctx: Ctx, core: CoreState, parts: HudParts) {
         }
         player.setView(settings.view);
         sound.setVolume(settings.volume, settings.muted);
+        sound.setCategoryVolumes(settings.soundVolumes);
         sound.setMusicVolume(settings.music, settings.musicMuted);
       },
       editProfile,

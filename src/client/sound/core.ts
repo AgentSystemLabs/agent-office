@@ -21,6 +21,20 @@ export interface Hall {
   vacuum?: boolean;
 }
 
+export type SoundCategory = 'typing' | 'steps' | 'coffee' | 'outside' | 'dog' | 'done' | 'needsYou';
+
+export const SOUND_CATEGORIES: readonly { id: SoundCategory; label: string }[] = [
+  { id: 'typing', label: 'Workers typing' },
+  { id: 'steps', label: 'Footsteps' },
+  { id: 'coffee', label: 'Coffee machine' },
+  { id: 'outside', label: 'Birds and rain outside' },
+  { id: 'dog', label: 'Dog' },
+  { id: 'done', label: 'Ding when a worker is done' },
+  { id: 'needsYou', label: 'Alarm when one needs you' },
+];
+
+export type SoundVolumes = Partial<Record<SoundCategory, number>>;
+
 /** What AudioCore asks of the rest of the sound: see unlock. */
 export interface AudioHooks {
   /** Audio just started: the rest of the graph goes up, and whatever plays all the time starts. */
@@ -46,6 +60,9 @@ export class AudioCore {
   indoors!: GainNode;
   /** …where there's wind, and the city far below. */
   outside!: GainNode;
+  /** One gain per sound category (typing, steps, coffee...), between the sound and its bus. */
+  readonly categories = new Map<SoundCategory, GainNode>();
+  private categoryLevels: SoundVolumes = {};
   outdoors = false;
   /** On a map of its own (the castle), the room it is (see Hall). Null in the office. */
   hall: Hall | null = null;
@@ -76,6 +93,28 @@ export class AudioCore {
     this.volume = Math.max(0, Math.min(1, volume));
     this.muted = muted;
     this.applyVolume();
+  }
+
+  /** How loud one sound category is (0–1); unset or missing means full. */
+  categoryLevel(id: SoundCategory): number {
+    const v = this.categoryLevels[id];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+  }
+
+  /** Turns some categories down or up, 0–1, without touching the ones not named. */
+  setCategoryVolumes(volumes: SoundVolumes) {
+    this.categoryLevels = { ...volumes };
+    if (!this.ctx) return;
+    for (const [id, g] of this.categories) {
+      // Squared like the master, so a slider feels even to the ear.
+      const v = this.categoryLevel(id);
+      g.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  /** The bus a category's sounds go out on (ambience by default: see categories). */
+  cat(id: SoundCategory): GainNode | null {
+    return this.categories.get(id) ?? null;
   }
 
   /** The weather outside (see world/sky.ts), every frame. */
@@ -130,6 +169,14 @@ export class AudioCore {
     this.outside = ctx.createGain();
     this.outside.gain.value = 0;
     this.outside.connect(this.ambience);
+    for (const { id } of SOUND_CATEGORIES) {
+      const g = ctx.createGain();
+      const v = this.categoryLevel(id);
+      g.gain.value = v * v;
+      // Alerts stay audible while the tab is hidden; the room's sounds go quiet with the room.
+      g.connect(id === 'done' || id === 'needsYou' ? this.alerts : this.ambience);
+      this.categories.set(id, g);
+    }
     // The rest of the sound graph, and what plays all the time.
     this.hooks.start(ctx);
     void ctx.resume();

@@ -150,3 +150,21 @@ test('a session page opens once, with the sandbox the other tabs have', () => {
   assert.equal(frame.getAttribute('title'), 'Session');
   assert.equal(frameSrcs(tabs).length, 1, 'exactly one tab for it');
 });
+
+test('reopening a worker laptop lands on its pinned session page, not the terminal tab', () => {
+  store.apply(workerMsg('w-reopen', { sessionUrl: SESSION }));
+  const first = openTabs('w-reopen', { sessionUrl: SESSION });
+  assert.deepEqual(visibleFrames(first).map((f) => f.getAttribute('src')), [SESSION]);
+  // Same worker's terminal is closed and opened again: the session tab is still pinned, and leads.
+  const again = openTabs('w-reopen', { sessionUrl: SESSION });
+  assert.deepEqual(visibleFrames(again).map((f) => f.getAttribute('src')), [SESSION], 'back on the session page');
+  assert.equal(visibleFrames(again).length, 1, 'one page visible');
+  assert.ok(!again.pages.classes.has('hidden'), 'the pages area is shown');
+});
+
+test('a session that arrives after the terminal opened takes the screen while the terminal tab is active', () => {
+  const tabs = openTabs('w-late-reopen');
+  assert.deepEqual(visibleFrames(tabs), [], 'on the terminal at first');
+  store.apply(workerMsg('w-late-reopen', { sessionUrl: SESSION }));
+  assert.deepEqual(visibleFrames(tabs).map((f) => f.getAttribute('src')), [SESSION], 'the session page comes up');
+});

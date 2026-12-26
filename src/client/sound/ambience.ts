@@ -79,7 +79,7 @@ function birds(a: AudioCore, now: number) {
   a.count('birds');
   const out = a.panner(pick(a.windows()), 2, 1.2);
   // Heard through the glass.
-  out.connect(biquad(ctx, 'lowpass', 5000, 0.7)).connect(a.ambience);
+  out.connect(biquad(ctx, 'lowpass', 5000, 0.7)).connect(a.cat('outside') ?? a.ambience);
   const base = rand(2400, 4200);
   const shape = Math.random();
   let t = now + 0.05;
@@ -107,7 +107,7 @@ function crickets(a: AudioCore, now: number) {
   const ctx = a.ctx!;
   a.count('crickets');
   const out = a.panner(pick(a.windows()), 2, 1.2);
-  out.connect(biquad(ctx, 'lowpass', 6000, 0.7)).connect(a.ambience);
+  out.connect(biquad(ctx, 'lowpass', 6000, 0.7)).connect(a.cat('outside') ?? a.ambience);
   const freq = rand(4200, 5200);
   let t = now + 0.05;
   for (let c = randInt(4, 9); c > 0; c--) {

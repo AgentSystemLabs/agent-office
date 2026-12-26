@@ -1,11 +1,13 @@
 import './settings.css';
 import type { Net } from '../net';
 import type { OfficeSound } from '../sound';
+import { SOUND_CATEGORIES, type SoundCategory } from '../sound/core';
 import { store, type NeedsYouSound, type Settings, type ViewMode } from '../state';
 import { askNotifyPermission, notifyPermission, type DesktopNotifier } from '../notify';
 import type { ThemePick, WebhookKind } from '../../shared/protocol';
 import { THEME_PICKS } from '../../shared/theme';
 import { mapChoices } from '../../shared/maps';
+import { MAX_FLOORS } from '../../shared/floors';
 import { dogSetting } from './settings-dog';
 import { h, openModal, timeAgo } from './dom';
 import { agentFields, choiceLabel, officeChoice } from './provider';
@@ -115,6 +117,27 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     settings = { ...settings, ...some };
     onChange(settings);
   };
+
+  /** One volume slider per kind of sound: 0–100%, saved in settings.soundVolumes and the office takes it up. */
+  const categoryRow = (cat: SoundCategory, label: string) => {
+    const slider = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': `${label} volume` });
+    const pct = h('span.vol-pct');
+    const row = h('div.volume.category', {}, slider, pct);
+    const paint = () => {
+      const v = Math.round((settings.soundVolumes?.[cat] ?? 1) * 100);
+      slider.value = String(v);
+      slider.style.setProperty('--fill', `${v}%`);
+      pct.textContent = `${v}%`;
+    };
+    paint();
+    slider.addEventListener('input', () => {
+      change({ soundVolumes: { ...settings.soundVolumes, [cat]: Number(slider.value) / 100 } });
+      paint();
+    });
+    return h('div', { style: 'display:flex;align-items:center;gap:10px;margin:6px 0;' }, h('span', { style: 'flex:none;width:190px;font-size:13px;font-weight:700;' }, label), row);
+  };
+  const categoryRows = SOUND_CATEGORIES.map((c) => categoryRow(c.id, c.label));
+
   // Voice chat: an open mic, or muted until you hold V.
   const talkRow = choiceRow('Voice chat', [[false, '🎙️ Open mic'], [true, '✋ Push to talk']], () => settings.pushToTalk, (pushToTalk) => change({ pushToTalk }));
   const musicRow = volumeRow('Jukebox volume', 'music', 'musicMuted');
@@ -444,12 +467,12 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   dirDefault.addEventListener('click', () => net.send({ t: 'floor.projectsDir', dir: '' }));
 
   // Max floors / projects limit in building
-  const maxFloorsInput = h('input', { type: 'text', placeholder: '500', 'aria-label': 'Max floors limit', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
+  const maxFloorsInput = h('input', { type: 'text', placeholder: String(MAX_FLOORS), 'aria-label': 'Max floors limit', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const maxFloorsSave = h('button.btn.primary', { type: 'button' }, 'Save');
   const maxFloorsRow = h('div.webhook', {}, maxFloorsInput, maxFloorsSave);
   const maxFloorsNote = h('p.setting-note');
   const paintMaxFloors = () => {
-    const limit = store.projectsDir.maxFloors ?? 500;
+    const limit = store.projectsDir.maxFloors ?? MAX_FLOORS;
     const admin = store.me.admin;
     maxFloorsInput.value = String(limit);
     maxFloorsRow.classList.toggle('hidden', !admin);
@@ -483,6 +506,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     ],
     sound: [
       setting('Office sounds', 'you', soundRow, h('p.setting-note', {}, 'Workers typing, footsteps, the coffee machine, birds and rain outside, the dog, the ding when a worker is done and the alarm when one needs you. Voice chat isn’t affected.')),
+      setting('Volume per sound', 'you', h('div', {}, ...categoryRows), h('p.setting-note', {}, 'Set how loud each kind of office sound is for you, on top of the office sounds volume above. Slide one to 0% to silence just that sound.')),
       setting('When a worker needs you', 'you', alarmRow, h('p.setting-note', {}, 'An alarm the moment a worker stops to ask you something or wants a permission. Keep reminding me rings it again, softly, every 30 seconds until someone opens that worker’s terminal. It’s as loud as the office sounds are.')),
       setting('Page turns at the bookshelf', 'you', pagesRow, h('p.setting-note', {}, 'A soft swish each time the book in your hands turns a page, as you open a doc or scroll through one. The 🔈 at the top of the bookshelf turns it off too.')),
       setting('Jukebox', 'you', musicRow, h('p.setting-note', {}, 'The jukebox in the lounge. Everyone on the floor hears the same song, louder the closer they are to it; this is how loud it is for you alone.')),

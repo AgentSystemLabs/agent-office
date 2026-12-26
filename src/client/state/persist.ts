@@ -2,6 +2,7 @@
 // you were last on and the spot you were standing in. Every read and write shrugs off blocked storage.
 
 import { randomLook, sanitizeLook, type Look } from '../../shared/avatar';
+import type { SoundCategory, SoundVolumes } from '../sound/core';
 
 export interface Profile {
   name: string;
@@ -65,6 +66,8 @@ export interface Settings {
   hud: Record<HudPanel, boolean>;
   /** The ☰ menu's actions you pinned to the top bar, by id. */
   pins: string[];
+  /** How loud each kind of office sound is, 0–1, apart from the overall volume they share. */
+  soundVolumes: SoundVolumes;
 }
 
 const SETTINGS_KEY = 'agent-office.settings';
@@ -127,7 +130,7 @@ export function rememberSpot(s: Spot) {
 }
 
 export function loadSettings(): Settings {
-  const s: Settings = { view: 'first', volume: 0.7, muted: false, music: 0.5, musicMuted: false, pageTurns: true, pushToTalk: false, notify: true, needsYouSound: 'once', hud: { ...HUD_DEFAULTS }, pins: [] };
+  const s: Settings = { view: 'first', volume: 0.7, muted: false, music: 0.5, musicMuted: false, pageTurns: true, pushToTalk: false, notify: true, needsYouSound: 'once', hud: { ...HUD_DEFAULTS }, pins: [], soundVolumes: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
     if (saved?.view === 'first' || saved?.view === 'third') s.view = saved.view;
@@ -141,6 +144,13 @@ export function loadSettings(): Settings {
     if (NEEDS_YOU_SOUNDS.includes(saved?.needsYouSound)) s.needsYouSound = saved.needsYouSound;
     for (const k of Object.keys(s.hud) as HudPanel[]) if (typeof saved?.hud?.[k] === 'boolean') s.hud[k] = saved.hud[k];
     if (Array.isArray(saved?.pins)) s.pins = saved.pins.filter((p: unknown): p is string => typeof p === 'string').slice(0, 30);
+    if (saved?.soundVolumes && typeof saved.soundVolumes === 'object') {
+      const out: SoundVolumes = {};
+      for (const [k, v] of Object.entries(saved.soundVolumes)) {
+        if (typeof v === 'number' && Number.isFinite(v)) out[k as SoundCategory] = Math.max(0, Math.min(1, v));
+      }
+      s.soundVolumes = out;
+    }
   } catch {
     // storage blocked
   }

@@ -100,6 +100,7 @@ export function termTabs(workerId: string, opts: TermTabsOptions): TermTabs {
     render();
     if (onMain) opts.focusTerm();
   };
+
   const close = (id: string) => {
     const i = tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
@@ -137,7 +138,10 @@ export function termTabs(workerId: string, opts: TermTabsOptions): TermTabs {
   offerSession();
   const offWorkers = store.on('workers', offerSession);
 
-  render();
+  // Reopening a worker's laptop: come back to its pinned session page, not the terminal tab.
+  const reopened = active === 'main' ? [...tabs].reverse().find((t) => t.id.startsWith('session-')) : undefined;
+  if (reopened) show(reopened.id);
+  else render();
 
   addBtn.addEventListener('click', () => {
     form.classList.remove('hidden');
