@@ -301,11 +301,11 @@ export function plantsAt(level: number): readonly (readonly [x: number, z: numbe
 }
 
 /**
- * The whiteboard on wheels everyone draws on together, out on the open floor between the desks and
- * the lounge, facing into the room (+z). `width` and `height` are its writing surface, whose bottom
- * edge is `bottom` above the floor.
+ * The whiteboard on wheels everyone draws on together: against the west wall between the window
+ * (z = -3) and the Jira board on the north wall, facing into the room (+x, so rotY = +π/2).
+ * `width` runs along z, `height` is its writing surface, whose bottom edge is `bottom` above the floor.
  */
-export const WHITEBOARD = { x: 5.4, z: -5.4, width: 4, height: 2.2, bottom: 0.5 } as const;
+export const WHITEBOARD = { x: FLOOR.minX + 0.45, z: -9, width: 4, height: 2.2, bottom: 0.5, rotY: Math.PI / 2 } as const;
 
 /**
  * The bottom floor of the building is its second storey: the street, and the open garage under the

@@ -65,7 +65,10 @@ function obstacles(wing: number): Obstacles {
   // The gong's frame, as features/gong/world.ts puts it.
   rects.push([GONG.x - GONG.width / 2 - 0.12, GONG.x + GONG.width / 2 + 0.3, GONG.z - 0.3, GONG.z + 0.3]);
   // The whiteboard on its wheels, as features/whiteboard/world.ts puts it.
-  rects.push([WHITEBOARD.x - WHITEBOARD.width / 2 - 0.2, WHITEBOARD.x + WHITEBOARD.width / 2 + 0.2, WHITEBOARD.z - 0.48, WHITEBOARD.z + 0.48]);
+  const wbRot = WHITEBOARD.rotY;
+  const wbHx = (WHITEBOARD.width * Math.abs(Math.cos(wbRot)) + 0.96 * Math.abs(Math.sin(wbRot))) / 2 + 0.2;
+  const wbHz = (WHITEBOARD.width * Math.abs(Math.sin(wbRot)) + 0.96 * Math.abs(Math.cos(wbRot))) / 2 + 0.2;
+  rects.push([WHITEBOARD.x - wbHx, WHITEBOARD.x + wbHx, WHITEBOARD.z - wbHz, WHITEBOARD.z + wbHz]);
   // The jukebox, against the east wall.
   rects.push([JUKEBOX.x - JUKEBOX.depth / 2 - 0.05, FLOOR.maxX, JUKEBOX.z - JUKEBOX.width / 2 - 0.05, JUKEBOX.z + JUKEBOX.width / 2 + 0.05]);
   // The arcade cabinet next to it, as features/cabinet/world.ts puts it (its control panel sticks out a little).
