@@ -529,12 +529,12 @@ export function openBoardConfig(boardId: string, net: Net, onSaved?: () => void)
       ...(/^https:\/\//.test(f.helpUrl || '')
         ? [
             h(
-              'a',
+              'a.btn',
               {
                 href: f.helpUrl,
                 target: '_blank',
                 rel: 'noopener noreferrer',
-                style: 'flex:none;white-space:nowrap;font-size:12px;padding:6px 10px;',
+                style: 'flex:none;font-size:12px;padding:6px 10px;text-decoration:none;',
               },
               f.helpLabel || '↗',
             ),
