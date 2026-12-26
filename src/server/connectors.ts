@@ -46,4 +46,6 @@ export interface BoardSource {
   getCurrentUser?(floor: FloorLike): Promise<{ displayName?: string; email?: string; name?: string } | null>;
   getConfig?(floor: FloorLike): Promise<Record<string, unknown> | null>;
   saveConfig?(floor: FloorLike, config: Record<string, unknown>): Promise<void>;
+  /** An attachment's bytes, fetched with the board's own credentials (Jira, say). */
+  attachment?(floor: FloorLike, attachmentId: string): Promise<{ type: string; body: Buffer } | null>;
 }

@@ -9,6 +9,8 @@ export interface JiraResponse {
   statusText: string;
   json<T = any>(): Promise<T>;
   text(): Promise<string>;
+  bytes(): Promise<Buffer>;
+  header(name: string): string | undefined;
 }
 
 export interface JiraFetchOptions {
@@ -73,6 +75,8 @@ export async function jiraFetch(urlStr: string, options: JiraFetchOptions = {}):
       statusText: res.statusText,
       json: () => res.json(),
       text: () => res.text(),
+      bytes: async () => Buffer.from(await res.arrayBuffer()),
+      header: (name: string) => res.headers.get(name) ?? undefined,
     };
   } catch (_fetchErr) {
     // 3. Fallback to curl (handles enterprise proxies & system certificates seamlessly)
@@ -147,7 +151,8 @@ function fetchViaProxy(
           const chunks: Buffer[] = [];
           httpRes.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
           httpRes.on('end', () => {
-            const raw = Buffer.concat(chunks).toString('utf8');
+            const rawBuf = Buffer.concat(chunks);
+            const raw = rawBuf.toString('utf8');
             const statusCode = httpRes.statusCode || 200;
             const ok = statusCode >= 200 && statusCode < 300;
             resolve({
@@ -156,6 +161,11 @@ function fetchViaProxy(
               statusText: httpRes.statusMessage || '',
               json: async () => JSON.parse(raw),
               text: async () => raw,
+              bytes: async () => rawBuf,
+              header: (n: string) => {
+                const v = httpRes.headers[n.toLowerCase()];
+                return Array.isArray(v) ? v[0] : v;
+              },
             });
           });
         },
@@ -186,16 +196,23 @@ function fetchViaCurl(
       args.push('-d', body);
     }
 
-    execFile('curl', args, { timeout: 20000 }, (err, stdout, _stderr) => {
+    execFile('curl', args, { timeout: 20000, encoding: 'buffer' }, (err, stdout, _stderr) => {
       if (err) return reject(err);
-      const str = stdout.toString();
-      const headerEnd = str.indexOf('\r\n\r\n');
-      const headerEndAlt = str.indexOf('\n\n');
-      const splitIdx = headerEnd >= 0 ? headerEnd : headerEndAlt;
+      const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+      const sep = buf.indexOf('\r\n\r\n');
+      const sepAlt = buf.indexOf('\n\n');
+      const headerEnd = sep >= 0 ? sep : sepAlt;
+      const splitIdx = headerEnd;
       if (splitIdx < 0) return reject(new Error('Malformed response from curl'));
 
-      const headerPart = str.slice(0, splitIdx);
-      const bodyPart = headerEnd >= 0 ? str.slice(headerEnd + 4) : str.slice(headerEndAlt + 2);
+      const headerPart = buf.subarray(0, splitIdx).toString('utf8');
+      const bodyBuf = buf.subarray(headerEnd + (sep >= 0 ? 4 : 2));
+      const bodyPart = bodyBuf.toString('utf8');
+      const headerMap = new Map<string, string>();
+      for (const line of headerPart.split(/\r?\n/).slice(1)) {
+        const i = line.indexOf(':');
+        if (i > 0) headerMap.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+      }
 
       const statusLine = headerPart.split('\n')[0];
       const statusMatch = /HTTP\/\S+\s+(\d+)\s*(.*)/i.exec(statusLine);
@@ -208,6 +225,8 @@ function fetchViaCurl(
         statusText,
         json: async () => JSON.parse(bodyPart),
         text: async () => bodyPart,
+        bytes: async () => bodyBuf,
+        header: (n: string) => headerMap.get(n.toLowerCase()),
       });
     });
   });

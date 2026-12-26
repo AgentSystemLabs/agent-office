@@ -31,6 +31,7 @@ export interface BoardCard {
 
 export interface BoardCardDetail extends BoardCard {
   commentsList?: Array<{ author: string; avatarUrl?: string; body: string; createdAt: string }>;
+  attachments?: BoardAttachment[];
 }
 
 export interface BoardFieldConfig {
@@ -41,6 +42,19 @@ export interface BoardFieldConfig {
   required?: boolean;
   helpUrl?: string;
   helpLabel?: string;
+}
+
+export interface BoardAttachment {
+  id: string;
+  filename: string;
+  mimeType?: string;
+  size?: number;
+  createdAt?: string;
+  author?: string;
+  /** Jira/Canvas page for this attachment. */
+  url?: string;
+  /** Office-hosted copy, so pictures and files render without a Jira session in the browser. */
+  src?: string;
 }
 
 export interface CustomBoardDef {

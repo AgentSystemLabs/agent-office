@@ -84,7 +84,11 @@ function absolutize(root: HTMLElement, itemUrl: string, repoUrl: string) {
     return `${repoUrl}/blob/HEAD/${v.replace(/^\.\//, '')}`;
   };
   for (const a of root.querySelectorAll('a[href]')) a.setAttribute('href', fix(a.getAttribute('href') ?? '', true));
-  for (const img of root.querySelectorAll('img[src]')) img.setAttribute('src', fix(img.getAttribute('src') ?? '', false));
+  for (const img of root.querySelectorAll('img[src]')) {
+    const src = img.getAttribute('src') ?? '';
+    if (src.startsWith('/api/')) continue;
+    img.setAttribute('src', fix(src, false));
+  }
 }
 
 /** Marked's HTML, sanitized, as nodes to put on the page. */
@@ -101,7 +105,7 @@ export function markdown(src: string, itemUrl?: string): HTMLElement {
   }
   el.append(sanitized(md.parse(src, { async: false }) as string));
   const repoUrl = itemUrl ? repoUrlOf(itemUrl) : undefined;
-  if (itemUrl && repoUrl) absolutize(el, itemUrl, repoUrl);
+  if (itemUrl && repoUrl && /^https:\/\/github\.com\//.test(repoUrl)) absolutize(el, itemUrl, repoUrl);
   alerts(el);
   linkify(el, repoUrl);
   return el;

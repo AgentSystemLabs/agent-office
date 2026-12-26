@@ -1,6 +1,7 @@
 import { adfToMarkdown } from './adf.js';
+import type { AdfMediaResolver } from './adf.js';
 import { jiraFetch } from './http.js';
-import type { BoardCard, BoardCardDetail } from '../../shared/protocol.js';
+import type { BoardAttachment, BoardCard, BoardCardDetail } from '../../shared/protocol.js';
 import type { JiraConfig } from './types.js';
 import { parseJiraBoardUrl } from './url.js';
 
@@ -184,7 +185,11 @@ export async function fetchJiraBoardIssues(config: JiraConfig): Promise<BoardCar
   return data.cards;
 }
 
-export async function fetchJiraIssueDetail(config: JiraConfig, issueKey: string): Promise<BoardCardDetail | null> {
+export async function fetchJiraIssueDetail(
+  config: JiraConfig,
+  issueKey: string,
+  floorId?: string,
+): Promise<BoardCardDetail | null> {
   const parsed = parseJiraBoardUrl(config.boardUrl);
   if (!parsed) return null;
 
@@ -200,7 +205,34 @@ export async function fetchJiraIssueDetail(config: JiraConfig, issueKey: string)
 
   if (!res.ok) return null;
   const raw = await res.json();
-  const card = mapJiraIssueToCard(origin, raw);
+
+  const attachments: BoardAttachment[] = [];
+  if (Array.isArray(raw.fields?.attachment)) {
+    for (const a of raw.fields.attachment) {
+      if (!a?.id) continue;
+      attachments.push({
+        id: String(a.id),
+        filename: String(a.filename || 'attachment'),
+        mimeType: a.mimeType ? String(a.mimeType) : undefined,
+        size: typeof a.size === 'number' ? a.size : undefined,
+        createdAt: a.created,
+        author: a.author?.displayName || a.author?.name,
+        url: a.content ? String(a.content) : undefined,
+        src: attachmentUrl(String(a.id), floorId),
+      });
+    }
+  }
+
+  const mediaResolver: AdfMediaResolver = {
+    mediaUrl: (m) => {
+      const byName = m.filename ? attachments.find((a) => a.filename === m.filename) : undefined;
+      const byId = m.id ? attachments.find((a) => a.id === m.id) : undefined;
+      const found = byName || byId;
+      return found ? found.src : undefined;
+    },
+  };
+
+  const card = mapJiraIssueToCard(origin, raw, undefined, mediaResolver);
 
   const commentsList: Array<{ author: string; avatarUrl?: string; body: string; createdAt: string }> = [];
   const comments = raw.fields?.comment?.comments;
@@ -213,7 +245,7 @@ export async function fetchJiraIssueDetail(config: JiraConfig, issueKey: string)
       commentsList.push({
         author: c.author?.displayName || c.author?.name || 'User',
         avatarUrl: cAvatar,
-        body: adfToMarkdown(c.body),
+        body: adfToMarkdown(c.body, mediaResolver),
         createdAt: c.created || '',
       });
     }
@@ -222,10 +254,44 @@ export async function fetchJiraIssueDetail(config: JiraConfig, issueKey: string)
   return {
     ...card,
     commentsList,
+    attachments,
   };
 }
 
-function mapJiraIssueToCard(origin: string, it: any, assignedColumn?: string): BoardCard {
+/** Office URL that serves a Jira issue attachment, so pictures render without a Jira session. */
+export function attachmentUrl(id: string, floorId?: string): string {
+  const floor = floorId ? `&floor=${encodeURIComponent(floorId)}` : '';
+  return `/api/boards/attachment?board=jira&id=${encodeURIComponent(id)}${floor}`;
+}
+
+/** Downloads an issue attachment's bytes from Jira (with the board's credentials). */
+export async function fetchJiraAttachment(
+  config: JiraConfig,
+  attachmentId: string,
+): Promise<{ type: string; body: Buffer } | null> {
+  const parsed = parseJiraBoardUrl(config.boardUrl);
+  if (!parsed) return null;
+  const auth = getAuthHeader(config.email, config.apiToken);
+  const headers: Record<string, string> = { Accept: '*/*' };
+  if (auth) headers['Authorization'] = auth;
+
+  const id = encodeURIComponent(attachmentId);
+  let res = await jiraFetch(`${parsed.origin}/rest/api/3/attachment/content/${id}`, { headers });
+  if (!res.ok && res.status !== 401 && res.status !== 403) {
+    res = await jiraFetch(`${parsed.origin}/rest/api/2/attachment/content/${id}`, { headers });
+  }
+  if (!res.ok) return null;
+  const body = await res.bytes();
+  const type = (res.header('content-type') || '').split(';')[0].trim() || 'application/octet-stream';
+  return { type, body };
+}
+
+function mapJiraIssueToCard(
+  origin: string,
+  it: any,
+  assignedColumn?: string,
+  media?: AdfMediaResolver,
+): BoardCard {
   const f = it.fields || {};
   const statusCat = f.status?.statusCategory?.key?.toLowerCase();
   const col = assignedColumn || f.status?.name || 'To Do';
@@ -276,7 +342,7 @@ function mapJiraIssueToCard(origin: string, it: any, assignedColumn?: string): B
     id: it.key,
     number,
     title: f.summary || it.key,
-    body: adfToMarkdown(f.description),
+    body: adfToMarkdown(f.description, media),
     column: col,
     state: isDone ? 'CLOSED' : 'OPEN',
     author: f.reporter?.displayName || f.reporter?.name || 'Unknown',

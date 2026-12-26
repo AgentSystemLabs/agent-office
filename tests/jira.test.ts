@@ -89,6 +89,42 @@ test('getAuthHeader builds Basic and Bearer auth headers', () => {
   assert.strictEqual(getAuthHeader(undefined, undefined), undefined);
 });
 
+test('adfToMarkdown shows images from mediaSingle and media nodes', () => {
+  const media = { mediaUrl: (m: { id?: string; filename?: string }) => (m.id ? `/api/boards/attachment?board=jira&id=${m.id}` : undefined) };
+  const doc = {
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'See the diagram:' }] },
+      {
+        type: 'mediaSingle',
+        attrs: { layout: 'align-start' },
+        content: [{ type: 'media', attrs: { type: 'file', id: '502437', alt: 'flow.png' } }],
+      },
+      { type: 'media', attrs: { type: 'external', url: 'https://example.com/x.png' } },
+    ],
+  };
+  const md = adfToMarkdown(doc, media);
+  assert.ok(md.includes('![flow.png](/api/boards/attachment?board=jira&id=502437)'), md);
+  assert.ok(md.includes('![attachment](https://example.com/x.png)'), md);
+  assert.strictEqual(adfToMarkdown({ type: 'mediaSingle', content: [{ type: 'media', attrs: { type: 'file' } }] }, media), '');
+});
+
+test('adfToMarkdown keeps mention text', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { id: '712020:abc', text: '@Tsilavo Ratrimo' } },
+          { type: 'text', text: ' peux-tu mettre les ids' },
+        ],
+      },
+    ],
+  };
+  assert.strictEqual(adfToMarkdown(doc), '@Tsilavo Ratrimo peux-tu mettre les ids');
+});
+
 test('JiraBoardAdapter defines board metadata and config fields', () => {
   const adapter = new JiraBoardAdapter();
   const def = adapter.getBoardDef();

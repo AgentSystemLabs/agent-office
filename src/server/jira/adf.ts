@@ -1,9 +1,20 @@
-export function adfToMarkdown(doc: unknown): string {
+export interface AdfMediaResolver {
+  /** URL to serve a Jira media attachment by its filename/uuid, for images shown inline. */
+  mediaUrl?: (media: { id?: string; filename?: string; url?: string }) => string | undefined;
+}
+
+export function adfToMarkdown(doc: unknown, media?: AdfMediaResolver): string {
   if (!doc) return '';
   if (typeof doc === 'string') return doc;
   if (typeof doc !== 'object') return String(doc);
 
-  const node = doc as { type?: string; content?: unknown[]; text?: string; marks?: Array<{ type: string; attrs?: Record<string, unknown> }>; attrs?: Record<string, unknown> };
+  const node = doc as {
+    type?: string;
+    content?: unknown[];
+    text?: string;
+    marks?: Array<{ type: string; attrs?: Record<string, unknown> }>;
+    attrs?: Record<string, unknown>;
+  };
 
   if (node.type === 'text') {
     let txt = node.text || '';
@@ -21,8 +32,21 @@ export function adfToMarkdown(doc: unknown): string {
 
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'rule') return '\n---\n\n';
+  if (node.type === 'mention') return String(node.attrs?.text || node.attrs?.id || '');
 
-  const children = Array.isArray(node.content) ? node.content.map((c) => adfToMarkdown(c)) : [];
+  if (node.type === 'mediaSingle' || node.type === 'media') {
+    const child = node.type === 'mediaSingle' && Array.isArray(node.content) ? (node.content[0] as { attrs?: Record<string, unknown> } | undefined) : node;
+    const attrs = child?.attrs || node.attrs || {};
+    const url = typeof attrs.url === 'string' ? attrs.url : undefined;
+    const id = typeof attrs.id === 'string' ? attrs.id : undefined;
+    const filename = typeof attrs.alt === 'string' ? attrs.alt : undefined;
+    const src = url || media?.mediaUrl?.({ id, filename, url }) || (id ? media?.mediaUrl?.({ id }) : undefined);
+    if (!src) return '';
+    const alt = filename || attrs.alt || 'attachment';
+    return `![${String(alt)}](${src})`;
+  }
+
+  const children = Array.isArray(node.content) ? node.content.map((c) => adfToMarkdown(c, media)) : [];
 
   switch (node.type) {
     case 'doc':

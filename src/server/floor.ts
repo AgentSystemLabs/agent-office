@@ -503,6 +503,12 @@ export class Floor {
     void this.refreshBoard(boardId);
   }
 
+  async getBoardAttachment(boardId: string, attachmentId: string): Promise<{ type: string; body: Buffer } | null> {
+    const adapter = this.getBoardAdapter(boardId);
+    if (!adapter?.attachment) return null;
+    return adapter.attachment(this, attachmentId);
+  }
+
   private active(): boolean {
     return this.ctx.people(this) > 0 || this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status)) || this.queue.state().tasks.some((t) => t.status !== 'done') || this.meetings.state().current?.status === 'running';
   }

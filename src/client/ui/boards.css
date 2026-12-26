@@ -77,3 +77,31 @@
 .gh-item-head .card-avatar {
   margin-right: 6px;
 }
+
+/* A ticket's attachments: pictures preview, other files show a file button. */
+.gh-attach {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 3px 0 var(--ink);
+  color: var(--ink);
+  font-weight: 800;
+  text-decoration: none;
+}
+.gh-attach:hover { background: var(--paper-2); }
+.gh-attach-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  flex: none;
+}
+.gh-attach-icon { font-size: 28px; flex: none; }
+.gh-attach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-attach-meta { margin-left: auto; white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--muted); }

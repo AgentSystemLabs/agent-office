@@ -26,6 +26,24 @@ export const boardRoutes = {
           if (!card) return send(res, 404, { error: 'Card not found' });
           return send(res, 200, card);
         }
+        if (p === '/api/boards/attachment') {
+          const attachmentId = url.searchParams.get('id') ?? '';
+          if (!attachmentId) return send(res, 400, { error: 'Missing attachment id' });
+          const file = await floor.getBoardAttachment(boardId, attachmentId);
+          if (!file) return send(res, 404, { error: 'Attachment not found' });
+          const isHtml = file.type.includes('html');
+          res.writeHead(200, {
+            'content-type': file.type,
+            'content-length': String(file.body.length),
+            'cache-control': 'private, max-age=300',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'cross-origin-resource-policy': 'same-origin',
+            'content-disposition': `${isHtml ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(url.searchParams.get('filename') || attachmentId)}`,
+          });
+          res.end(file.body);
+          return;
+        }
         if (p === '/api/boards/config') {
           const cfg = await floor.getBoardConfig(boardId);
           return send(res, 200, { config: cfg ?? {} });

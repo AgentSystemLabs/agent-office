@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { assignJiraIssue, fetchJiraBoardData, fetchJiraIssueDetail, getJiraCurrentUser } from './jira-client.js';
+import { assignJiraIssue, fetchJiraAttachment, fetchJiraBoardData, fetchJiraIssueDetail, getJiraCurrentUser } from './jira-client.js';
 import type { BoardCard, BoardCardDetail, CustomBoardDef } from '../../shared/protocol.js';
 import type { BoardSource } from '../connectors.js';
 import type { JiraConfig } from './types.js';
@@ -99,7 +99,7 @@ export class JiraBoardAdapter implements BoardSource {
   async cardDetail(floor: { dir: string; id?: string }, id: string): Promise<BoardCardDetail | null> {
     const config = await this.getConfig(floor);
     if (!config?.boardUrl) return null;
-    return fetchJiraIssueDetail(config, id);
+    return fetchJiraIssueDetail(config, id, floor.id);
   }
 
   async assignCard(floor: { dir: string; id?: string }, id: string, assignee?: string): Promise<BoardCard | null> {
@@ -112,5 +112,11 @@ export class JiraBoardAdapter implements BoardSource {
     const config = await this.getConfig(floor);
     if (!config?.boardUrl) return null;
     return getJiraCurrentUser(config);
+  }
+
+  async attachment(floor: { dir: string; id?: string }, attachmentId: string): Promise<{ type: string; body: Buffer } | null> {
+    const config = await this.getConfig(floor);
+    if (!config?.boardUrl) return null;
+    return fetchJiraAttachment(config, attachmentId);
   }
 }
