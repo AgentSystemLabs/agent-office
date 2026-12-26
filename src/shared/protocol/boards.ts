@@ -39,6 +39,8 @@ export interface BoardFieldConfig {
   type?: 'text' | 'password' | 'url';
   placeholder?: string;
   required?: boolean;
+  helpUrl?: string;
+  helpLabel?: string;
 }
 
 export interface CustomBoardDef {

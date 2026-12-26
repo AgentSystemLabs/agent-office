@@ -519,11 +519,30 @@ export function openBoardConfig(boardId: string, net: Net, onSaved?: () => void)
       type: f.type || 'text',
       placeholder: f.placeholder || '',
       'aria-label': f.label,
-      style: 'width:100%;margin-top:4px;box-sizing:border-box;',
+      style: 'flex:1;min-width:0;box-sizing:border-box;',
     }) as HTMLInputElement;
     inputs.set(f.key, inp);
+    const inputRow = h(
+      'div',
+      { style: 'display:flex;gap:8px;align-items:center;' },
+      inp,
+      ...(/^https:\/\//.test(f.helpUrl || '')
+        ? [
+            h(
+              'a',
+              {
+                href: f.helpUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                style: 'flex:none;white-space:nowrap;font-size:12px;padding:6px 10px;',
+              },
+              f.helpLabel || '↗',
+            ),
+          ]
+        : []),
+    );
     body.append(
-      h('div', { style: 'margin-bottom:12px;' }, h('label', { style: 'font-weight:600;font-size:13px;' }, f.label, f.required ? ' *' : ''), inp),
+      h('div', { style: 'margin-bottom:12px;' }, h('label', { style: 'font-weight:600;font-size:13px;' }, f.label, f.required ? ' *' : ''), inputRow),
     );
   }
 

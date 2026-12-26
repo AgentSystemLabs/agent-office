@@ -36,6 +36,8 @@ export class JiraBoardAdapter implements BoardSource {
           label: 'API Token / PAT',
           type: 'password',
           placeholder: 'Atlassian API token or Personal Access Token',
+          helpUrl: 'https://id.atlassian.com/manage-profile/security/api-tokens',
+          helpLabel: 'Get API token',
         },
         {
           key: 'jql',
