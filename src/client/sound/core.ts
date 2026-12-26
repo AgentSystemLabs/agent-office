@@ -21,9 +21,10 @@ export interface Hall {
   vacuum?: boolean;
 }
 
-export type SoundCategory = 'typing' | 'steps' | 'coffee' | 'outside' | 'dog' | 'done' | 'needsYou';
+export type SoundCategory = 'typing' | 'steps' | 'coffee' | 'outside' | 'dog' | 'done' | 'needsYou' | 'ambience';
 
 export const SOUND_CATEGORIES: readonly { id: SoundCategory; label: string }[] = [
+  { id: 'ambience', label: 'Room tone (air, wind, hum)' },
   { id: 'typing', label: 'Workers typing' },
   { id: 'steps', label: 'Footsteps' },
   { id: 'coffee', label: 'Coffee machine' },
@@ -164,11 +165,6 @@ export class AudioCore {
     this.ambience.connect(this.master);
     this.alerts = ctx.createGain();
     this.alerts.connect(this.master);
-    this.indoors = ctx.createGain();
-    this.indoors.connect(this.ambience);
-    this.outside = ctx.createGain();
-    this.outside.gain.value = 0;
-    this.outside.connect(this.ambience);
     for (const { id } of SOUND_CATEGORIES) {
       const g = ctx.createGain();
       const v = this.categoryLevel(id);
@@ -177,6 +173,13 @@ export class AudioCore {
       g.connect(id === 'done' || id === 'needsYou' ? this.alerts : this.ambience);
       this.categories.set(id, g);
     }
+    // The room tone and the wind/city up on the roof go through the ambience category, so they can be turned down on their own.
+    const tone = this.categories.get('ambience') ?? this.ambience;
+    this.indoors = ctx.createGain();
+    this.indoors.connect(tone);
+    this.outside = ctx.createGain();
+    this.outside.gain.value = 0;
+    this.outside.connect(tone);
     // The rest of the sound graph, and what plays all the time.
     this.hooks.start(ctx);
     void ctx.resume();
