@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { DESKS, DESK_SIZE, FLOOR, SLAB, WALL_HEIGHT, WALL_T, WING, WING_DESKS, deskSeat, wingMinZ, wingRowZ } from '../../../shared/layout';
+import type { Opening } from '../../../shared/layout';
 import type { NightParts } from '../outside';
 import { mesh, roundedBox, toon } from '../toon';
-import { wingWindows } from '../tower';
 import type { Collider, DeskView, Interactable } from '../types';
 import type { Fixture } from './fixture';
 import { PALETTE, box, type Looks } from './materials';
@@ -10,7 +10,12 @@ import { pendant } from './props';
 import { buildDesk } from './seats';
 import { wallRun, wetPane, windowIn } from './shell';
 
-// The back office through the north wall, built out a row of desks at a time as the floor fills up.
+// The back office through the north wall, built out a row of desks at a time as the room fills up.
+
+/** A window in each row of the back office, in the building's east wall. */
+export function wingWindows(level: number): Opening[] {
+  return Array.from({ length: level }, (_, i) => ({ wall: 'east' as const, u: wingRowZ(i + 1), width: 2.4, y0: 1.1, y1: 3.3 }));
+}
 
 /** The back office, as far as it's built out (see WING). */
 export interface WingView {
@@ -18,6 +23,8 @@ export interface WingView {
   level: number;
   /** Builds it out `level` rows (or walls it up): walls, floor, ceiling, desks and all. */
   set(level: number): void;
+  /** Moves the grow sign to a custom position. */
+  moveSign(at: { x: number; y: number; z: number }): void;
 }
 
 /** The sign that says there's room to grow, painted for how far the back office is built out. */
@@ -203,12 +210,21 @@ export function buildWing(group: THREE.Group, colliders: Collider[], interactabl
 
       // The sign on whichever wall is at the back: low on the old wall, up over the desks and their
       // lamps once they're there, where it reads from across the room.
-      sign.position.set(midX, level ? 5.3 : 2.4, back + 0.05);
-      it.z = back + 0.3;
+      if (!customSignPos) {
+        sign.position.set(midX, level ? 5.3 : 2.4, back + 0.05);
+        it.z = back + 0.3;
+      }
       paintGrowSign(canvas, level);
       tex.needsUpdate = true;
     },
+    moveSign(at) {
+      customSignPos = at;
+      sign.position.set(at.x, at.y, at.z);
+      it.x = at.x;
+      it.z = at.z + 0.3;
+    },
   };
+  let customSignPos: { x: number; y: number; z: number } | null = null;
   void document.fonts?.ready.then(() => {
     paintGrowSign(canvas, Math.max(0, view.level));
     tex.needsUpdate = true;

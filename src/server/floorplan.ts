@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { canLabel, cleanLabel, cleanPlan, rowDesks, signColor, type DeskLabel, type FloorPlan } from '../shared/floorplan.js';
+import { SIGN_ISLANDS, canLabel, cleanLabel, cleanPlan, rowDesks, signColor, signKey, type DeskLabel, type FloorPlan } from '../shared/floorplan.js';
 import { DESK_BY_ID, WING } from '../shared/layout.js';
 
 /**
@@ -24,20 +24,27 @@ export class FloorPlanStore {
     return this.plan.wing;
   }
 
-  /** Hangs a sign over a desk, or takes it down (no text). What it did, for the toast, or why it couldn't. */
+  /**
+   * Hangs a sign over the desk's island of four desks, or takes it down (no text). What it did,
+   * for the toast, or why it couldn't.
+   */
   label(deskId: string, text: unknown, color: unknown, by: string): { label?: DeskLabel; old?: DeskLabel } | string {
     if (!canLabel(deskId)) return 'Only a desk can have a sign over it';
     const clean = cleanLabel(text);
     const old = this.plan.labels[deskId];
-    if (!clean) {
-      if (!old) return {};
-      delete this.plan.labels[deskId];
+    const island = SIGN_ISLANDS.get(signKey(deskId)) ?? [deskId];
+    const hang = (l: DeskLabel) => {
+      for (const id of island) this.plan.labels[id] = l;
       this.save();
+    };
+    if (!clean) {
+      if (!old || !old.text) return {};
+      // A taken-down sign stays down: an empty text is what the island's sign says now.
+      hang({ text: '', color: signColor(color ?? old.color), by, at: Date.now() });
       return { old };
     }
     const label: DeskLabel = { text: clean, color: signColor(color), by, at: Date.now() };
-    this.plan.labels[deskId] = label;
-    this.save();
+    hang(label);
     return { label, old };
   }
 

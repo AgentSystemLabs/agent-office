@@ -21,6 +21,33 @@ export interface Hall {
   vacuum?: boolean;
 }
 
+export type SoundCategory = 'typing' | 'steps' | 'coffee' | 'outside' | 'dog' | 'done' | 'needsYou' | 'ambience';
+
+export const SOUND_CATEGORIES: readonly { id: SoundCategory; label: string }[] = [
+  { id: 'ambience', label: 'Room tone (air, wind, hum)' },
+  { id: 'typing', label: 'Workers typing' },
+  { id: 'steps', label: 'Footsteps' },
+  { id: 'coffee', label: 'Coffee machine' },
+  { id: 'outside', label: 'Birds and rain outside' },
+  { id: 'dog', label: 'Dog' },
+  { id: 'done', label: 'Ding when a worker is done' },
+  { id: 'needsYou', label: 'Alarm when one needs you' },
+];
+
+export type SoundVolumes = Partial<Record<SoundCategory, number>>;
+
+/** How loud each kind of sound is until you change its slider. */
+export const SOUND_VOLUME_DEFAULTS: Record<SoundCategory, number> = {
+  ambience: 0,
+  typing: 1,
+  steps: 0.3,
+  coffee: 1,
+  outside: 1,
+  dog: 1,
+  done: 1,
+  needsYou: 1,
+};
+
 /** What AudioCore asks of the rest of the sound: see unlock. */
 export interface AudioHooks {
   /** Audio just started: the rest of the graph goes up, and whatever plays all the time starts. */
@@ -46,6 +73,9 @@ export class AudioCore {
   indoors!: GainNode;
   /** …where there's wind, and the city far below. */
   outside!: GainNode;
+  /** One gain per sound category (typing, steps, coffee...), between the sound and its bus. */
+  readonly categories = new Map<SoundCategory, GainNode>();
+  private categoryLevels: SoundVolumes = {};
   outdoors = false;
   /** On a map of its own (the castle), the room it is (see Hall). Null in the office. */
   hall: Hall | null = null;
@@ -76,6 +106,28 @@ export class AudioCore {
     this.volume = Math.max(0, Math.min(1, volume));
     this.muted = muted;
     this.applyVolume();
+  }
+
+  /** How loud one sound category is (0–1); unset or missing means its default. */
+  categoryLevel(id: SoundCategory): number {
+    const v = this.categoryLevels[id] ?? SOUND_VOLUME_DEFAULTS[id];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+  }
+
+  /** Turns some categories down or up, 0–1, without touching the ones not named. */
+  setCategoryVolumes(volumes: SoundVolumes) {
+    this.categoryLevels = { ...volumes };
+    if (!this.ctx) return;
+    for (const [id, g] of this.categories) {
+      // Squared like the master, so a slider feels even to the ear.
+      const v = this.categoryLevel(id);
+      g.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  /** The bus a category's sounds go out on (ambience by default: see categories). */
+  cat(id: SoundCategory): GainNode | null {
+    return this.categories.get(id) ?? null;
   }
 
   /** The weather outside (see world/sky.ts), every frame. */
@@ -125,11 +177,21 @@ export class AudioCore {
     this.ambience.connect(this.master);
     this.alerts = ctx.createGain();
     this.alerts.connect(this.master);
+    for (const { id } of SOUND_CATEGORIES) {
+      const g = ctx.createGain();
+      const v = this.categoryLevel(id);
+      g.gain.value = v * v;
+      // Alerts stay audible while the tab is hidden; the room's sounds go quiet with the room.
+      g.connect(id === 'done' || id === 'needsYou' ? this.alerts : this.ambience);
+      this.categories.set(id, g);
+    }
+    // The room tone and the wind/city up on the roof go through the ambience category, so they can be turned down on their own.
+    const tone = this.categories.get('ambience') ?? this.ambience;
     this.indoors = ctx.createGain();
-    this.indoors.connect(this.ambience);
+    this.indoors.connect(tone);
     this.outside = ctx.createGain();
     this.outside.gain.value = 0;
-    this.outside.connect(this.ambience);
+    this.outside.connect(tone);
     // The rest of the sound graph, and what plays all the time.
     this.hooks.start(ctx);
     void ctx.resume();
@@ -183,6 +245,9 @@ export class AudioCore {
     for (const tick of this.tickers) tick(now);
   }
 
+  /** Custom indoor areas from active map plan. */
+  indoorAreas: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+
   /** Where your ears are: in the office, where rain is muffled by the glass, in the garage, or out in it. */
   where(): 'office' | 'garage' | 'out' {
     const { x, y, z } = this.listener;
@@ -190,8 +255,9 @@ export class AudioCore {
       const b = this.hall.bounds;
       return x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ ? 'office' : 'out';
     }
+    const inAreas = this.indoorAreas.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
     const under = (m: number) => x > FLOOR.minX - m && x < FLOOR.maxX + m && z > FLOOR.minZ - m && z < FLOOR.maxZ + m;
-    if ((under(0) || inWing(x, z, this.wing)) && y > -0.5) return 'office';
+    if ((under(0) || inWing(x, z, this.wing) || inAreas) && y > -0.5) return 'office';
     return under(0.3) ? 'garage' : 'out';
   }
 

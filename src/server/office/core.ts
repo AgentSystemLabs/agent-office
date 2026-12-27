@@ -6,6 +6,7 @@ import { providerCommand } from '../agents.js';
 import type { AgentProvider } from '../../shared/providers.js';
 import { createModelCatalogues } from '../models.js';
 import { Building } from '../building.js';
+import { Integrations } from '../integrations.js';
 import type { Floor } from '../floor.js';
 import { ChatLog } from '../history.js';
 import { Arcade, HighScores } from '../cabinet.js';
@@ -21,12 +22,12 @@ export function createCore(ctx: Ctx, cfg: Config, publicDir: string): Core {
   const clients = new Map<string, Client>();
   // Kept on disk, so a restart doesn't wipe it.
   const chat = new ChatLog(cfg.dataDir);
-  // The arcade's high scores: one table for the whole building, on every floor's cabinet. The office
+  // The arcade's high scores: one table for the whole office, on the room's cabinet. The office
   // follows every game and puts the scores up itself (see Arcade).
   const highScores = new HighScores(cfg.dataDir);
   const arcade = new Arcade(highScores, (first) => {
-    for (const f of ctx.floors.values()) cabinetChanged(ctx, f);
-    if (first) ctx.toastFloor(ctx.floors.get(first.floor), `🏆 ${first.score.name} set a new arcade high score: ${scoreText(first.score.score)}`);
+    if (ctx.room) cabinetChanged(ctx);
+    if (first) ctx.toastAll(`🏆 ${first.score.name} set a new arcade high score: ${scoreText(first.score.score)}`);
   });
   /** What the office is called where it has no project of its own to go by (webhooks, invites). */
   const officeName = cfg.project ? path.basename(cfg.project) : 'the office';
@@ -39,10 +40,11 @@ export function createCore(ctx: Ctx, cfg: Config, publicDir: string): Core {
 
   // --- The building: a floor per project, each with its own workers, boards and queue -----------
   const building = new Building(cfg.dataDir, cfg.projectsDir);
+  const integrations = new Integrations();
   if (cfg.projects) {
     const err = building.setProjectsDir(cfg.projects, 'the command line');
     if (err) console.error(`agent-office: --projects: ${err}`);
   }
   const floors = new Map<string, Floor>();
-  return { cfg, publicDir, accounts, auth, clients, chat, highScores, arcade, officeName, models, building, floors };
+  return { cfg, publicDir, accounts, auth, clients, chat, highScores, arcade, officeName, models, building, floors, integrations };
 }

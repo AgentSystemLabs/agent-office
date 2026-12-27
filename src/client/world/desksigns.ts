@@ -1,27 +1,18 @@
 import * as THREE from 'three';
-import { DESKS, DESK_BY_ID, DESK_SIZE, WALL_HEIGHT, WING_DESKS, type DeskDef } from '../../shared/layout';
-import { signInk, type DeskLabel } from '../../shared/floorplan';
+import { DESK_BY_ID, WALL_HEIGHT, type DeskDef } from '../../shared/layout';
+import { SIGN_ISLANDS, signInk, signKey, type DeskLabel } from '../../shared/floorplan';
 import type { Fixture } from './office/fixture';
 import { mergeByMaterial, mesh, roundedBox, toon } from './toon';
 
 // Big signs hung from the ceiling over the desks, naming what each one is for ("Operations", "Code
-// cleanup"), so you can tell from across the room where to look (see shared/floorplan.ts). Each
-// hangs over the far edge of its desk, facing the chair: stand behind whoever sits there and it's
-// over their laptop. Desks come in back-to-back pairs, so a pair's two signs hang back to back too,
-// and from either side you read the one for the desk on that side; while the other desk has none,
-// the sign says the same on its back.
+// cleanup"), so you can tell from across the room where to look (see shared/floorplan.ts). Desks
+// stand in islands of four (two back-to-back pairs side by side) and the island shares one sign:
+// it hangs at the middle of the four, painted on both faces so either side reads the same.
 
 /** How big a sign is, how high its middle hangs, and how far apart its two cords are. */
 export const SIGN = { width: 1.9, height: 0.62, depth: 0.04, y: 3.35, cords: 1.3 } as const;
 
 const PX = 1024;
-
-/** Each desk's partner, back to back with it across the pair. */
-const PARTNER = new Map<string, string>();
-for (const d of [...DESKS, ...WING_DESKS]) {
-  const p = [...DESKS, ...WING_DESKS].find((e) => e !== d && Math.abs(e.x - d.x) < 0.01 && Math.abs(Math.abs(e.z - d.z) - DESK_SIZE.depth) < 0.01 && Math.abs(Math.cos(e.rotY) + Math.cos(d.rotY)) < 0.01);
-  if (p) PARTNER.set(d.id, p.id);
-}
 const FONT = (size: number) => `800 ${size}px Nunito, ui-rounded, system-ui, sans-serif`;
 
 /** The text, as large as fits on one line, else on two. */
@@ -83,9 +74,9 @@ interface Hung {
 
 export interface DeskSigns {
   group: THREE.Group;
-  /** Hangs a sign for each of `labels`, over the desks `built` says are there (the back office's may not be yet). */
+  /** Hangs a sign for each island in `labels`, over the islands `built` says are there (the back office's may not be yet). */
   set(labels: Record<string, DeskLabel>, built: (desk: DeskDef) => boolean): void;
-  /** The sign over a desk, if it has one. */
+  /** The sign hanging over a desk's island, if the island has one. */
   get(deskId: string): THREE.Object3D | undefined;
 }
 
@@ -94,12 +85,21 @@ export function buildDeskSigns(): DeskSigns {
   const hung = new Map<string, Hung>();
   const cordMat = toon('#2b2d42');
 
-  const make = (desk: DeskDef, label: DeskLabel, back: boolean): Hung => {
+  /** Where an island's sign hangs: at the middle of its four desks, facing along the room (it shows the same on both sides). */
+  const spotOf = (key: string) => {
+    const ids = SIGN_ISLANDS.get(key) ?? [key];
+    const desks = ids.map((id) => DESK_BY_ID.get(id)).filter((d): d is DeskDef => !!d);
+    const x = desks.reduce((s, d) => s + d.x, 0) / desks.length;
+    const z = desks.reduce((s, d) => s + d.z, 0) / desks.length;
+    return { x, z, rotY: desks[0].rotY };
+  };
+
+  const make = (key: string, label: DeskLabel): Hung => {
+    const spot = spotOf(key);
     const root = new THREE.Group();
-    root.position.set(desk.x, 0, desk.z);
-    root.rotation.y = desk.rotY;
-    // Just off the far edge of the desk, so a back-to-back pair's signs don't touch.
-    const z = -DESK_SIZE.depth / 2 + SIGN.depth / 2 + 0.012;
+    root.position.set(spot.x, 0, spot.z);
+    root.rotation.y = spot.rotY;
+    const z = 0;
     const parts = new THREE.Group();
     const board = mesh(roundedBox(SIGN.width, SIGN.depth, SIGN.height, 0.08), toon(label.color), 0, SIGN.y, z, false);
     board.rotation.x = Math.PI / 2;
@@ -120,17 +120,15 @@ export function buildDeskSigns(): DeskSigns {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(SIGN.width - 0.06, SIGN.height - 0.06), new THREE.MeshBasicMaterial({ map: tex }));
     face.position.set(0, SIGN.y, z + SIGN.depth / 2 + 0.003);
     root.add(face);
-    if (back) {
-      const rear = new THREE.Mesh(face.geometry.clone(), face.material);
-      rear.position.set(0, SIGN.y, z - SIGN.depth / 2 - 0.003);
-      rear.rotation.y = Math.PI;
-      root.add(rear);
-    }
+    // The island's sign shows the same on both faces: one sign hangs over all four desks.
+    const rear = new THREE.Mesh(face.geometry.clone(), face.material);
+    rear.position.set(0, SIGN.y, z - SIGN.depth / 2 - 0.003);
+    rear.rotation.y = Math.PI;
+    root.add(rear);
     group.add(root);
-    return { root, key: keyOf(label, back), canvas, tex, label };
+    return { root, key: `${label.text}|${label.color}`, canvas, tex, label };
   };
 
-  const keyOf = (label: DeskLabel, back: boolean) => `${label.text}|${label.color}|${back}`;
   const drop = (h: Hung) => {
     h.root.removeFromParent();
     h.root.traverse((o) => {
@@ -140,12 +138,6 @@ export function buildDeskSigns(): DeskSigns {
       if (m.material instanceof THREE.MeshBasicMaterial) m.material.dispose();
     });
     h.tex.dispose();
-  };
-  /** Whether the sign over `id` says it on its back too: its partner across the pair has no sign of its own there. */
-  const twoSided = (id: string, labels: Record<string, DeskLabel>, built: (desk: DeskDef) => boolean) => {
-    const other = PARTNER.get(id);
-    const desk = other ? DESK_BY_ID.get(other) : undefined;
-    return !!desk && built(desk) && !labels[desk.id];
   };
 
   // The office's font may still be on its way the first time a sign is painted.
@@ -158,20 +150,29 @@ export function buildDeskSigns(): DeskSigns {
 
   return {
     group,
-    get: (deskId) => hung.get(deskId)?.root,
+    get: (deskId) => hung.get(signKey(deskId))?.root,
     set(labels, built) {
-      for (const [id, h] of hung) {
-        const l = labels[id];
-        if (l && keyOf(l, twoSided(id, labels, built)) === h.key) continue;
+      /** The sign an island shows: no text means it was taken down. */
+      const shown = (key: string): DeskLabel | undefined => {
+        const l = labels[key];
+        return l && l.text ? l : undefined;
+      };
+      for (const [key, h] of hung) {
+        const l = shown(key);
+        if (l && `${l.text}|${l.color}` === h.key) continue;
         drop(h);
-        hung.delete(id);
+        hung.delete(key);
       }
-      for (const [id, label] of Object.entries(labels)) {
-        const desk = DESK_BY_ID.get(id);
-        if (!desk) continue;
-        let h = hung.get(id);
-        if (!h) hung.set(id, (h = make(desk, label, twoSided(id, labels, built))));
-        h.root.visible = built(desk);
+      for (const [key, ids] of SIGN_ISLANDS) {
+        const label = shown(key);
+        const desk = DESK_BY_ID.get(key);
+        if (!label || !desk) continue;
+        let h = hung.get(key);
+        if (!h) hung.set(key, (h = make(key, label)));
+        h.root.visible = ids.some((id) => {
+          const d = DESK_BY_ID.get(id);
+          return !!d && built(d);
+        });
       }
     },
   };

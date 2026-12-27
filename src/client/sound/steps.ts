@@ -1,4 +1,3 @@
-import { PAVEMENT, type Box } from '../../shared/garage';
 import { BALCONY, FLOOR, ROAD, inWing } from '../../shared/layout';
 import type { AudioCore } from './core';
 import { biquad, envelope, pick, rand } from './dsp';
@@ -19,11 +18,11 @@ export function groundAt(a: AudioCore, feet: Pos): Ground {
   if (a.outdoors) return 'wood';
   if (a.hall) return 'stone';
   const { x, y, z } = feet;
-  const on = (b: Box) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
+  const on = (b: { minX: number; maxX: number; minZ: number; maxZ: number }) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
   // Up on the floor, whatever isn't the office is the landing outside its door, and the steps down from it.
   if (y > -0.5) return on(FLOOR) || on(BALCONY) || inWing(x, z, a.wing) ? 'wood' : 'concrete';
   // The sidewalks run the length of the street, either side of the road.
-  return PAVEMENT.some(on) || (z > ROAD.minZ - 2 && z < ROAD.maxZ + 2) ? 'concrete' : 'grass';
+  return z > ROAD.minZ - 2 && z < ROAD.maxZ + 2 ? 'concrete' : 'grass';
 }
 
 /**
@@ -61,7 +60,7 @@ export class Footsteps {
     this.fall(ground, 0.4, 0.9 + hard * 0.6, { dest: this.side(-0.14) }, now, 0.88);
     this.fall(ground, 0.4, 0.9 + hard * 0.6, { dest: this.side(0.14) }, now + gap, 0.84);
     // Your weight coming down on them.
-    this.a.play(pick(this.a.buf.steps), { gain: 0.12 + hard * 0.2, rate: 0.75 });
+    this.a.play(pick(this.a.buf.steps), { gain: 0.12 + hard * 0.2, rate: 0.75, dest: this.a.cat('steps') ?? this.a.ambience });
     this.a.count('land');
   }
 
@@ -77,8 +76,9 @@ export class Footsteps {
     const f = this.falls(ground);
     const level = LEVEL[ground] * gain * rand(0.8, 1.1) * (1 + 0.3 * pace);
     const rate = pitch * rand(0.94, 1.06) * (1 + 0.08 * pace);
-    this.a.play(this.another(f.heel), { ...out, when, gain: level, rate });
-    this.a.play(this.another(f.toe), { ...out, when: when + rand(0.045, 0.06) * (1 - 0.6 * pace), gain: level * (0.6 + 0.3 * pace), rate: rate * rand(0.97, 1.03) });
+    const dest = this.a.cat('steps') ?? this.a.ambience;
+    this.a.play(this.another(f.heel), { dest, ...out, when, gain: level, rate });
+    this.a.play(this.another(f.toe), { dest, ...out, when: when + rand(0.045, 0.06) * (1 - 0.6 * pace), gain: level * (0.6 + 0.3 * pace), rate: rate * rand(0.97, 1.03) });
   }
 
   private falls(ground: Ground): Footfalls {
@@ -102,7 +102,7 @@ export class Footsteps {
     if (!p) {
       const node = this.a.ctx!.createStereoPanner();
       node.pan.value = pan;
-      node.connect(this.a.ambience);
+      node.connect(this.a.cat('steps') ?? this.a.ambience);
       this.sides.set(pan, (p = node));
     }
     return p;

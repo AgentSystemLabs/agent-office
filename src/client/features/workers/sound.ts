@@ -1,4 +1,3 @@
-import { hatch } from '../climbing/sound';
 import type { AudioCore } from '../../sound/core';
 import { biquad, envelope, pick, rand } from '../../sound/dsp';
 
@@ -12,7 +11,7 @@ import { biquad, envelope, pick, rand } from '../../sound/dsp';
 export function cellDoor(a: AudioCore, at: { x: number; y: number; z: number }, open: boolean) {
   const ctx = a.ctx;
   if (!ctx) return;
-  if (open) return hatch(a, at, true);
+  if (open) return;
   a.count('cellDoor');
   const out = a.panner(at, 3, 1);
   out.connect(a.ambience);

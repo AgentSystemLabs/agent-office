@@ -61,7 +61,7 @@ export function installFocus(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'tele
     me.read(reading);
     hands.read(reading);
     // Opening something on the way over to someone is stopping there.
-    if (open && !core.trip) parts.walking.stopWalkingTo();
+    if (open && !false) parts.walking.stopWalkingTo();
     if (open) {
       // What lets go when a window opens: the shot you were winding up, the emote wheel.
       ctx.windowOpened.run();

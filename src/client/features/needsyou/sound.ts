@@ -31,7 +31,7 @@ export function needsYou(a: AudioCore, again = false) {
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(amp, t0 + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
-      o.connect(g).connect(a.alerts);
+      o.connect(g).connect(a.cat('needsYou') ?? a.alerts);
       o.start(t0);
       o.stop(t0 + len + 0.05);
     }

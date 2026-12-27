@@ -69,9 +69,10 @@ export class WorkerManager {
   private scrollback: ScrollbackStore;
   private drops: DropStore;
   private saveTimer: NodeJS.Timeout;
-  /** How many rows the floor's back office is built out: its desks past that aren't there to hire at (see WING). */
+  /** How many rows the room's back office is built out: its desks past that aren't there to hire at (see WING). */
   wing: () => number = () => 0;
-
+  elsewhere: (deskId: string) => boolean = () => false;
+  projectName: () => string | undefined = () => undefined;
   constructor(
     private dir: string,
     dataDir: string,
@@ -125,6 +126,7 @@ export class WorkerManager {
     this.scrollback = new ScrollbackStore(dataDir);
     this.drops = new DropStore(dataDir);
     restoreWorkers(this.statePath, this.workers, this.defaultProvider, (deskId) => this.deskOccupied(deskId));
+    for (const w of this.workers.values()) w.info.project = this.projectName();
     this.scrollback.prune(new Set(this.workers.keys()));
     this.drops.prune(new Set(this.workers.keys()));
     // A session may have ended (and written its final tally) while the office was down.
@@ -142,10 +144,8 @@ export class WorkerManager {
   }
 
   /**
-   * Picks every worker whose terminal outlived the last office (a dev-server reload, an upgrade)
-   * back up where it is, mid-turn or not. Whoever else was at a desk when the office stopped (a
-   * restart, a crash) gets straight back to work, carrying on with whatever it was in the middle of.
-   * Call once, before anyone can walk in.
+   * Picks every worker whose terminal outlived the last office back up where it is, mid-turn or
+   * not: whoever else was at a desk gets straight back to work. Call once, before anyone walks in.
    */
   async start() {
     await this.host.connect();
@@ -210,8 +210,7 @@ export class WorkerManager {
   }
 
   deskOccupied(deskId: string): boolean {
-    for (const w of this.workers.values()) if (w.info.deskId === deskId) return true;
-    return false;
+    return this.elsewhere(deskId) || [...this.workers.values()].some((w) => w.info.deskId === deskId);
   }
 
   /**
@@ -273,7 +272,7 @@ export class WorkerManager {
       model: takesModel(selectedProvider) ? model : undefined,
       effort: takesEffort(selectedProvider) ? effort : undefined,
       deskId,
-      name: kind === 'shell' ? `${name} 🐚` : name,
+      ...(this.projectName() ? { project: this.projectName() } : {}),      name: kind === 'shell' ? `${name} 🐚` : name,
       color: kind === 'shell' ? '#8d99ae' : agent ? agent.color : COLORS[Math.floor(Math.random() * COLORS.length)],
       status: 'starting',
       acked: true,

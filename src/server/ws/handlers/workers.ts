@@ -2,15 +2,16 @@
 // worktrees and pull requests.
 import { MAX_REPOS, type RepoSource } from '../../workers.js';
 import { OPEN_CODE_MODEL_MAX } from '../../../shared/providers.js';
-import { isAgentEffort, isAgentProvider, type WorkerClientMsg } from '../../../shared/protocol.js';
+import { isAgentEffort, isKnownProvider, type WorkerClientMsg } from '../../../shared/protocol.js';
 import { issueNumber, num, str } from '../../office/input.js';
 import { here, workerOf } from './common.js';
-import type { FeatureHooks, HandlerMap, ViewPieces } from './types.js';
+import type { FeatureHooks, HandlerMap, RoomViewPieces } from './types.js';
 
 const CLEANUPS = new Set(['keep', 'worktree', 'all']);
 
-export const workersView: ViewPieces['workers'] = (_ctx, floor) => floor?.workers.list() ?? [];
-export const jailView: ViewPieces['jail'] = (_ctx, floor) => floor?.jail.state() ?? { prisoners: [], bones: 0 };
+/** Every worker in the room, whichever project they belong to. */
+export const workersView: RoomViewPieces['workers'] = (ctx) => ctx.room.workers();
+export const jailView: RoomViewPieces['jail'] = (ctx) => ctx.room.jail.state();
 
 /** The least time between two 'term.typing' notes from one person in one terminal. */
 const TYPING_GAP_MS = 500;
@@ -21,7 +22,7 @@ export const workerHandlers = {
     const floor = here(ctx, c);
     if (!floor) return;
     const kind = msg.kind === 'shell' ? 'shell' : 'agent';
-    if (kind === 'agent' && msg.provider !== undefined && (!isAgentProvider(msg.provider) || !floor.project.agentProviders.includes(msg.provider))) {
+    if (kind === 'agent' && msg.provider !== undefined && (!isKnownProvider(msg.provider) || !floor.project.agentProviders.includes(msg.provider))) {
       ctx.warn(c, 'Unknown agent provider');
       return;
     }
@@ -58,10 +59,10 @@ export const workerHandlers = {
     const { floor, info } = w;
     // The worker leaves right away; its worktree is dealt with after that, and the outcome follows.
     const done = floor.sendHome(info.id, CLEANUPS.has(String(msg.cleanup)) ? msg.cleanup : undefined);
-    ctx.toastFloor(floor, `${who} sent ${info.name} home`);
+    ctx.toastAll(`${who} sent ${info.name} home`);
     void done.then(({ note, error }) => {
-      if (note) ctx.toastFloor(floor, note);
-      if (error) ctx.toastFloor(floor, error, 'warn');
+      if (note) ctx.toastAll(note);
+      if (error) ctx.toastAll(error, 'warn');
     });
   },
   'worker.worktree'(ctx, c, msg) {
@@ -186,8 +187,8 @@ export const workerHandlers = {
 } satisfies HandlerMap<WorkerClientMsg>;
 
 export const workerHooks: FeatureHooks = {
-  leaving(_ctx, c, was) {
-    if (was) was.workers.detachAll(c.id);
+  closed(ctx, c) {
+    for (const f of ctx.floors.values()) f.workers.detachAll(c.id);
     c.attached.clear();
     c.typingAt.clear();
     c.stale.clear();

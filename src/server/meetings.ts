@@ -1,17 +1,15 @@
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { clamp, commitAll, firstLine, list, numbered, readStart } from './meetings-util.js';
 import { MEETING_SEATS } from '../shared/layout.js';
 import { MEETING_NOTES_DIR, MEETING_PATTERNS, isMeetingPattern, meetingRecord, outputProblem, slugify } from '../shared/meetings.js';
-import { isAgentEffort, isAgentProvider, tokensOf, type AgentChoice, type AgentEffort, type AgentProvider, type Meeting, type MeetingRecord, type MeetingRequest, type MeetingState, type MeetingTurn, type WorkerInfo, type WorkerStatus } from '../shared/protocol.js';
+import { isAgentEffort, isKnownProvider, tokensOf, type AgentChoice, type AgentEffort, type AgentProvider, type Meeting, type MeetingRecord, type MeetingRequest, type MeetingState, type MeetingTurn, type WorkerInfo, type WorkerStatus } from '../shared/protocol.js';
 import { validateWorkerEffort, validateWorkerModel } from './agents.js';
 import { providerMeta, takesEffort, takesModel } from '../shared/providers.js';
 import { gitError, type WorktreeRef, type WorktreeState } from './worktrees.js';
 import { PROMPTS, fillPrompt, type PromptId, type PromptVars } from '../shared/prompts.js';
 
-const execFileP = promisify(execFile);
 
 /** What the meeting room needs from the worker manager. Narrow on purpose, so a test can fake it. */
 export interface MeetingWorkers {
@@ -33,6 +31,15 @@ export interface MeetingTrees {
   create(slug: string): (Required<Omit<WorktreeRef, 'made'>> & { from?: string; note?: string }) | string;
   inspect(wt: WorktreeRef): Promise<WorktreeState>;
   remove(wt: WorktreeRef, cleanup: 'worktree' | 'all'): Promise<string | undefined>;
+}
+
+/** Whose project a meeting runs in: its checkout, its git worktrees, its workers at the table, its GitHub. */
+export interface MeetingDeps {
+  dir: string;
+  workers: MeetingWorkers;
+  trees: MeetingTrees | undefined;
+  /** Posts the review panel's review on its pull request, as `owner`. */
+  postReview?(pr: number, file: string, owner?: string): Promise<string>;
 }
 
 export interface MeetingEvents {
@@ -85,6 +92,8 @@ interface Part {
  * workers stay at the table to be looked at until the room is cleared or the next meeting is called.
  */
 export class MeetingRoom {
+  /** Whose project the meeting is about: its checkout, worktrees and workers. One meeting at a time. */
+  private deps: MeetingDeps | undefined;
   private current: Meeting | null = null;
   private past: MeetingRecord[] = [];
   private statePath: string;
@@ -98,12 +107,7 @@ export class MeetingRoom {
   private readySince = new Map<MeetingTurn, number>();
 
   constructor(
-    /** The project's checkout. */
-    private dir: string,
     private dataDir: string,
-    private workers: MeetingWorkers,
-    /** Git worktrees, in a project that's a git repository. */
-    private trees: MeetingTrees | undefined,
     private events: MeetingEvents,
   ) {
     this.statePath = path.join(dataDir, 'meetings.json');
@@ -117,8 +121,10 @@ export class MeetingRoom {
 
   /** Calls a meeting. Returns why it couldn't, or undefined once everyone is sitting down. */
   /** `owner` is the account calling it: the workers run on its sign-ins, and a review panel's review is posted as it. */
-  start(req: MeetingRequest, by: string, owner?: string): string | undefined {
+  start(req: MeetingRequest, by: string, owner?: string, deps?: MeetingDeps): string | undefined {
+    if (!deps) return 'The meeting room is not ready';
     if (this.current?.status === 'running') return `The meeting room is busy with “${this.current.title}”: stop that meeting first`;
+    this.deps = deps;
     if (!isMeetingPattern(req.pattern)) return 'Unknown meeting pattern';
     const pattern = MEETING_PATTERNS[req.pattern];
     const paused = this.events.hiringPaused();
@@ -126,9 +132,9 @@ export class MeetingRoom {
     const prompt = String(req.prompt ?? '').replace(/\r\n?/g, '\n').trim().slice(0, PROMPT_MAX);
     if (!prompt) return 'Say what the meeting is about';
     // Nobody picked: the office's default worker, model and effort included.
-    const picked = req.provider !== undefined ? { provider: req.provider, model: req.model, effort: req.effort } : (this.workers.officeDefault ?? { provider: this.workers.defaultProvider });
+    const picked = req.provider !== undefined ? { provider: req.provider, model: req.model, effort: req.effort } : (this.deps!.workers.officeDefault ?? { provider: this.deps!.workers.defaultProvider });
     const provider = picked.provider;
-    if (!isAgentProvider(provider) || (provider === 'custom' && this.workers.defaultProvider !== 'custom')) return 'Unknown agent provider';
+    if (!isKnownProvider(provider) || (provider === 'custom' && this.deps!.workers.defaultProvider !== 'custom')) return 'Unknown agent provider';
     const model = takesModel(provider) ? picked.model || undefined : undefined;
     const effort = takesEffort(provider) && isAgentEffort(picked.effort) ? picked.effort : undefined;
     const bad = validateWorkerModel('agent', provider, model) ?? validateWorkerEffort('agent', provider, effort);
@@ -157,12 +163,12 @@ export class MeetingRoom {
     // The last meeting's workers make room: they go home, and their worktree is tidied away after them.
     const last = this.current;
     if (last) void this.dismiss(last);
-    const busy = MEETING_SEATS.slice(0, count).find((d) => this.workers.list().some((w) => w.deskId === d.id));
+    const busy = MEETING_SEATS.slice(0, count).find((d) => this.deps!.workers.list().some((w) => w.deskId === d.id));
     if (busy) return 'Someone is still sitting at the meeting table';
 
     let worktree: Meeting['worktree'];
-    if (this.trees) {
-      const made = this.trees.create(`meeting-${slug}-${id.slice(0, 4)}`);
+    if (this.deps!.trees) {
+      const made = this.deps!.trees.create(`meeting-${slug}-${id.slice(0, 4)}`);
       if (typeof made === 'string') return made;
       const { note, ...ref } = made;
       worktree = ref;
@@ -201,10 +207,10 @@ export class MeetingRoom {
     for (let i = 0; i < m.seats.length; i++) {
       const part = first.find((p) => p.seat === i);
       const text = `${this.brief(m, i)}\n\n${part ? this.ask(m, part) : this.say('meeting.wait')}`;
-      const w = this.workers.seat(m.seats[i].deskId, `${by} (meeting)`, text, provider, model, effort, { id, worktree }, owner);
+      const w = this.deps!.workers.seat(m.seats[i].deskId, `${by} (meeting)`, text, provider, model, effort, { id, worktree }, owner);
       if (typeof w === 'string') {
-        for (const s of m.seats) if (s.workerId) void this.workers.kill(s.workerId);
-        if (worktree && this.trees) void this.trees.remove(worktree, 'all');
+        for (const s of m.seats) if (s.workerId) void this.deps!.workers.kill(s.workerId);
+        if (worktree && this.deps!.trees) void this.deps!.trees.remove(worktree, 'all');
         return w;
       }
       m.seats[i].workerId = w.id;
@@ -284,7 +290,7 @@ export class MeetingRoom {
   private run() {
     const m = this.current;
     if (!m) return;
-    const byId = new Map(this.workers.list().map((w) => [w.id, w]));
+    const byId = new Map(this.deps!.workers.list().map((w) => [w.id, w]));
     if (this.tally(m, byId)) this.dirty = true;
     if (m.status !== 'running') {
       // Everyone went home one by one: tidy the worktree away after them.
@@ -316,13 +322,13 @@ export class MeetingRoom {
     const retry = () => {
       t.retried = true;
       this.readySince.delete(t);
-      return this.workers.prompt(w.id, this.say('meeting.nudge', { file: path.join(this.cwd(m), t.file) }), BY);
+      return this.deps!.workers.prompt(w.id, this.say('meeting.nudge', { file: path.join(this.cwd(m), t.file) }), BY);
     };
     switch (t.state) {
       case 'waiting': {
         if (!ready(w.status)) return false;
         const part = this.plan(m, m.round, m.step)?.find((p) => p.seat === t.seat);
-        if (!part || this.workers.prompt(w.id, this.ask(m, part), BY)) return false;
+        if (!part || this.deps!.workers.prompt(w.id, this.ask(m, part), BY)) return false;
         t.state = 'sent';
         t.sentAt = now;
         return true;
@@ -352,7 +358,7 @@ export class MeetingRoom {
         const part = this.plan(m, m.round, m.step)?.find((p) => p.seat === t.seat);
         t.retried = true;
         this.readySince.delete(t);
-        if (part) this.workers.prompt(w.id, this.ask(m, part), BY);
+        if (part) this.deps!.workers.prompt(w.id, this.ask(m, part), BY);
         return true;
       }
       case 'working': {
@@ -407,7 +413,7 @@ export class MeetingRoom {
     const cwd = this.cwd(m);
     if (m.pattern === 'review' && m.pr !== undefined) {
       const pr = m.pr;
-      void this.events.postReview(pr, path.join(cwd, m.output), m.owner).then(
+      void (this.deps!.postReview ?? this.events.postReview)(pr, path.join(cwd, m.output), m.owner).then(
         (url) => {
           m.review = { url };
           this.events.toast(`🔍 Posted the panel's review on PR #${pr}`, 'info');
@@ -439,8 +445,8 @@ export class MeetingRoom {
     m.status = 'stopped';
     m.reason = reason;
     m.finishedAt = Date.now();
-    const busy = new Set(this.workers.list().filter((w) => w.status === 'working' || w.status === 'needs_input').map((w) => w.id));
-    for (const s of m.seats) if (s.workerId && busy.has(s.workerId)) this.workers.write(s.workerId, '\x1b', BY);
+    const busy = new Set(this.deps!.workers.list().filter((w) => w.status === 'working' || w.status === 'needs_input').map((w) => w.id));
+    for (const s of m.seats) if (s.workerId && busy.has(s.workerId)) this.deps!.workers.write(s.workerId, '\x1b', BY);
     this.readPreview(m);
     this.keepNotes(m);
     this.events.toast(`⛔ The meeting on “${m.title}” stopped in round ${m.round}: ${reason}`, 'warn');
@@ -454,23 +460,23 @@ export class MeetingRoom {
   private async dismiss(m: Meeting) {
     if (m.cleared) return;
     m.cleared = true;
-    const here = new Set(this.workers.list().map((w) => w.id));
-    await Promise.all(m.seats.filter((s) => s.workerId && here.has(s.workerId)).map((s) => this.workers.kill(s.workerId!)));
+    const here = new Set(this.deps!.workers.list().map((w) => w.id));
+    await Promise.all(m.seats.filter((s) => s.workerId && here.has(s.workerId)).map((s) => this.deps!.workers.kill(s.workerId!)));
     const wt = m.worktree;
-    if (!wt || !this.trees) return this.persist();
+    if (!wt || !this.deps!.trees) return this.persist();
     // Kept with the floor's state already (keepNotes): the notes, and a review panel's review, which
     // is on the pull request now, go, so they don't count as work left behind.
     const cwd = this.cwd(m);
-    const own = path.resolve(this.dir, '.agent-office', 'worktrees') + path.sep;
+    const own = path.resolve(this.deps!.dir, '.agent-office', 'worktrees') + path.sep;
     for (const leftover of [m.notes, m.pattern === 'review' ? m.output : undefined]) {
       const abs = leftover && path.resolve(cwd, leftover);
       if (abs && abs.startsWith(own)) rmSync(abs, { recursive: true, force: true });
     }
-    const state = await this.trees.inspect(wt);
+    const state = await this.deps!.trees.inspect(wt);
     if (state.error || state.dirty) {
       this.events.toast(`Kept the “${m.title}” meeting's worktree and branch ${wt.branch}: ${state.error ?? `${state.dirty} uncommitted change${state.dirty === 1 ? '' : 's'}`}`, 'info');
     } else {
-      const err = await this.trees.remove(wt, state.ahead ? 'worktree' : 'all');
+      const err = await this.deps!.trees.remove(wt, state.ahead ? 'worktree' : 'all');
       if (err) this.events.toast(`Couldn't tidy away the meeting's worktree: ${err}`, 'warn');
     }
     this.persist();
@@ -635,7 +641,7 @@ export class MeetingRoom {
   // --- Files -----------------------------------------------------------------
 
   private cwd(m: Meeting): string {
-    return m.worktree ? path.join(this.dir, m.worktree.path) : this.dir;
+    return m.worktree ? path.join(this.deps!.dir, m.worktree.path) : this.deps!.dir;
   }
 
   /** Whether a part's file is there, with something in it, written since the part was handed over. */
@@ -710,55 +716,4 @@ export class MeetingRoom {
       // corrupt state file: an empty room
     }
   }
-}
-
-/**
- * Commits everything in a checkout but `leaveOut` (the notes); resolves to the commit's short hash, or
- * undefined when there was nothing to commit.
- */
-async function commitAll(cwd: string, message: string, leaveOut: string): Promise<string | undefined> {
-  const git = async (args: string[]) => (await execFileP('git', args, { cwd, encoding: 'utf8', timeout: 60_000 })).stdout.trim();
-  await git(['add', '-A', '--', '.', `:(exclude)${leaveOut}`]);
-  if (!(await git(['diff', '--cached', '--name-only']))) return undefined;
-  await git(['commit', '-q', '-m', message]);
-  return git(['rev-parse', '--short', 'HEAD']);
-}
-
-/** The start of a file, at most `bytes` of it. */
-function readStart(file: string, bytes: number): string {
-  const fd = openSync(file, 'r');
-  try {
-    const buf = Buffer.alloc(bytes);
-    const n = readSync(fd, buf, 0, bytes, 0);
-    return buf.subarray(0, n).toString('utf8').replace(/�+$/, '');
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** Roles that repeat get numbered, so each worker at the table has one of its own: Engineer 1, Engineer 2. */
-function numbered(roles: string[]): string[] {
-  const seen = new Map<string, number>();
-  const count = new Map<string, number>();
-  for (const r of roles) count.set(r.toLowerCase(), (count.get(r.toLowerCase()) ?? 0) + 1);
-  return roles.map((r) => {
-    const key = r.toLowerCase();
-    if ((count.get(key) ?? 0) < 2) return r;
-    const n = (seen.get(key) ?? 0) + 1;
-    seen.set(key, n);
-    return `${r} ${n}`;
-  });
-}
-
-/** "a", "a and b", "a, b and c". */
-function list(xs: string[]): string {
-  return xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
-}
-
-function firstLine(s: string): string {
-  return s.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
-}
-
-function clamp(v: number, lo: number, hi: number) {
-  return Math.max(lo, Math.min(hi, v));
 }

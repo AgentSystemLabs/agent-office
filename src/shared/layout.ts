@@ -1,6 +1,6 @@
 // Static office layout shared by the server (validation) and client (rendering).
-// Units are meters; +y is up. The office floor spans FLOOR.minX..maxX / minZ..maxZ at y = 0,
-// upstairs over a garage whose floor is level with the street (STREET_Y).
+// Units are meters; +y is up. There is one room, one floor: it spans FLOOR.minX..maxX / minZ..maxZ
+// at y = 0, with the street a landing and a flight of steps below it (STREET_Y).
 
 export const FLOOR = { minX: -18, maxX: 18, minZ: -13, maxZ: 13 } as const;
 /** How high the ceiling is: a meter over the loft's roof (LOFT.y + LOFT.height), all the way across the room. */
@@ -301,31 +301,20 @@ export function plantsAt(level: number): readonly (readonly [x: number, z: numbe
 }
 
 /**
- * The whiteboard on wheels everyone draws on together, out on the open floor between the desks and
- * the lounge, facing into the room (+z). `width` and `height` are its writing surface, whose bottom
- * edge is `bottom` above the floor.
+ * The whiteboard on wheels everyone draws on together: against the west wall between the window
+ * (z = -3) and the Jira board on the north wall, facing into the room (+x, so rotY = +π/2).
+ * `width` runs along z, `height` is its writing surface, whose bottom edge is `bottom` above the floor.
  */
-export const WHITEBOARD = { x: 5.4, z: -5.4, width: 4, height: 2.2, bottom: 0.5 } as const;
+export const WHITEBOARD = { x: FLOOR.minX + 0.45, z: -9, width: 4, height: 2.2, bottom: 0.5, rotY: Math.PI / 2 } as const;
 
-/**
- * The bottom floor of the building is its second storey: the street, and the open garage under the
- * office, are this far below its floor. Each floor stands one STOREY higher than the one below it,
- * so from floor `i` the street is `streetBelow(i)` down.
- */
+/** The street, down a landing and a flight of steps below the office floor. */
 export const STREET_Y = -3.6;
 /** The street runs east–west in front of the building (south, +z), with a sidewalk along either side. */
 export const ROAD = { minZ: 23, maxZ: 31 } as const;
-/** The office's floor slab, which is the garage's ceiling: it runs from -SLAB up to 0. */
+/** The office's floor slab: it runs from -SLAB up to 0. */
 export const SLAB = 0.3;
-/** From one floor of the building up to the next: the office's ceiling, and the slab over it. */
-export const STOREY = WALL_HEIGHT + SLAB;
 /** How thick the outside walls are. They stand just outside FLOOR. */
 export const WALL_T = 0.3;
-
-/** How far below floor `index` of the building (0 is the bottom one) the street is. */
-export function streetBelow(index: number): number {
-  return STREET_Y - Math.max(0, index) * STOREY;
-}
 
 export type Side = 'north' | 'south' | 'east' | 'west';
 
@@ -349,10 +338,7 @@ export const WINDOWS: Opening[] = [
   { wall: 'east', u: (LOFT.minZ + LOFT.maxZ) / 2, width: 2.8, y0: LOFT.y + 0.9, y1: LOFT.y + 2.5 },
 ];
 
-/**
- * The way out of the bottom floor: a door in the west wall onto a landing, with stairs down to the
- * street. The floors above have no door there; workers leave them off the balcony (see PARACHUTE).
- */
+/** The way out: a door in the west wall onto a landing, with stairs down to the street. */
 export const EXIT_DOOR: Opening = { wall: 'west', u: 6.5, width: 1.4, y0: 0, y1: 2.4 };
 export const EXIT_STAIRS = {
   maxX: FLOOR.minX - WALL_T,
@@ -383,44 +369,6 @@ export const GOLF_TEE = { x: -6.75, z: 14.75, size: 1.5, ball: { x: -6.95, z: 14
  * the sidewalk to the green). Down on the street, so it's further down the higher your floor is.
  */
 export const GOLF_HOLE = { x: -5, z: 58, green: 5.5, fairway: [-11, 0] } as const;
-/**
- * Leaving a floor above the bottom one, with no exit door: out through the balcony doors to the
- * railing straight ahead (`jump`), up onto its top (`railTop` high), and over it by parachute. The
- * chute circles down onto the lot in front of the garage: `out` further from the building than it
- * opened, and `east` (a random bit of it) along, clear of the balconies below and the street lamp by
- * the balcony doors.
- */
-export const PARACHUTE = { jump: { x: BALCONY_DOOR.u, z: BALCONY.maxZ - 0.45 }, railTop: 1.09, out: 1.2, east: [0.6, 1.8] } as const;
-
-// ---- The rooftop bar (see shared/rooftop.ts) ------------------------------------------------------
-// The roof of the building, level with the office floor's y = 0 and the same size, so the elevator
-// comes up in its usual spot. A glass railing runs round the edge, and the city is far below.
-
-/**
- * How far below the roof the street is, with `floors` floors under it: the building is this tall.
- * The roof stands a STOREY over the top floor, where a floor above it would be.
- */
-export function roofDrop(floors: number): number {
-  return -streetBelow(Math.max(1, floors));
-}
-/** The DJ's stage, against the north edge west of the elevator, with the dance floor in front of it. */
-export const STAGE = { minX: -8, maxX: 2, minZ: FLOOR.minZ, maxZ: -9.2, height: 0.6 } as const;
-/** Where the DJ stands behind the decks, facing the dance floor (+z). */
-export const DJ_BOOTH = { x: -3, z: -11.3 } as const;
-/** LED tiles, a meter each, lighting up with the music. */
-export const DANCE_FLOOR = { minX: -8, maxX: 2, minZ: -9.2, maxZ: -2.2 } as const;
-/** The bar along the east side: its counter (x is its middle), with the bartender and the bottles behind it. */
-export const ROOF_BAR = { x: 12.95, minZ: -6, maxZ: 4, depth: 0.7, height: 1.1 } as const;
-/** The fire pit in the lounge, in the south-west corner, with sofas round three sides of it. */
-export const FIRE_PIT = { x: -12, z: 8.2, r: 0.9 } as const;
-/** Tall tables to stand at, between the elevator and the bar. */
-export const ROOF_TABLES: readonly { x: number; z: number }[] = [
-  { x: 6.6, z: 5.2 },
-  { x: 9.6, z: 8.8 },
-  { x: 6, z: 10.8 },
-];
-/** Sun loungers along the south edge, looking out over the street. */
-const LOUNGERS = [-2.2, 0.6, 3.4];
 
 /**
  * Something to sit on, standing at x, z on the floor at `y` (the loft's, for what's up there). You
@@ -446,10 +394,6 @@ export interface SeatDef {
   tv?: boolean;
   /** It faces the boss's monitor: E there, sitting down, plays Minesweeper on it. */
   game?: boolean;
-  /** Up on the rooftop bar, not in the office. */
-  roof?: boolean;
-  /** At the bar: E there, sitting down, orders a drink. */
-  bar?: boolean;
 }
 
 /**
@@ -469,14 +413,6 @@ export const SEATING: SeatDef[] = [
   { id: 'bench', label: '🪑 Bench', x: -9, y: 0, z: BALCONY.minZ + 0.3, rotY: 0, places: [-0.5, 0.5], hips: 0.47, depth: 0, out: 0.8 },
   { id: 'stool-1', label: '🪑 Stool', x: -0.6, y: 0, z: (BALCONY.minZ + BALCONY.maxZ) / 2 + 0.2, rotY: Math.PI / 2, places: [0], hips: 0.5, depth: 0, out: -0.7 },
   { id: 'stool-2', label: '🪑 Stool', x: 1, y: 0, z: (BALCONY.minZ + BALCONY.maxZ) / 2 + 0.2, rotY: -Math.PI / 2, places: [0], hips: 0.5, depth: 0, out: -0.7 },
-  // On the roof: bar stools along the counter, facing the bar…
-  ...[0, 1, 2, 3, 4, 5].map((i) => ({ id: `roof-stool-${i + 1}`, label: '🪑 Bar stool', x: ROOF_BAR.x - ROOF_BAR.depth / 2 - 0.45, y: 0, z: ROOF_BAR.minZ + 0.9 + i * 1.64, rotY: Math.PI / 2, places: [0], hips: 0.78, depth: 0, out: -0.75, roof: true, bar: true })),
-  // …sofas round the fire pit, open to the view on the south…
-  { id: 'roof-sofa-1', label: '🛋️ Sofa', x: FIRE_PIT.x, y: 0, z: FIRE_PIT.z - 2.3, rotY: 0, places: [-1.1, 0, 1.1], hips: 0.5, depth: -0.05, out: 0.8, roof: true },
-  { id: 'roof-sofa-2', label: '🛋️ Sofa', x: FIRE_PIT.x - 2.9, y: 0, z: FIRE_PIT.z + 0.4, rotY: Math.PI / 2, places: [-0.6, 0.6], hips: 0.5, depth: -0.05, out: 0.8, roof: true },
-  { id: 'roof-sofa-3', label: '🛋️ Sofa', x: FIRE_PIT.x + 2.9, y: 0, z: FIRE_PIT.z + 0.4, rotY: -Math.PI / 2, places: [-0.6, 0.6], hips: 0.5, depth: -0.05, out: 0.8, roof: true },
-  // …and sun loungers facing out over the city.
-  ...LOUNGERS.map((x, i) => ({ id: `roof-lounger-${i + 1}`, label: '🏖️ Lounger', x, y: 0, z: FLOOR.maxZ - 1.5, rotY: 0, places: [0], hips: 0.42, depth: -0.2, out: -1, roof: true })),
 ];
 export const SEATING_BY_ID = new Map(SEATING.map((s) => [s.id, s]));
 
@@ -517,68 +453,7 @@ export function seatAt(key: string): SeatPlace | undefined {
   return seat && i < seat.places.length ? seatPlace(seat, i) : undefined;
 }
 
-/** The place `key` names, if it's somewhere you can sit from where you are: up on the roof, or down on a floor. */
-export function seatHere(key: string, onRoof: boolean): SeatPlace | undefined {
-  const place = seatAt(key);
-  return place && !!SEATING_BY_ID.get(place.seatId)!.roof === onRoof ? place : undefined;
+/** The place `key` names, if there's such a place to sit. */
+export function seatHere(key: string): SeatPlace | undefined {
+  return seatAt(key);
 }
-
-/**
- * The elevator: a shaft against the north wall, between the PR board and the gong, with its
- * doors facing into the room. Every floor has it in the same spot, so you step out where you got in.
- */
-export const ELEVATOR = { x: 8.5, width: 2.6, depth: 2.4, wall: 0.14, doorWidth: 1.4, doorHeight: 2.4 } as const;
-/** Where the doors are: the front of the shaft. */
-export const ELEVATOR_FRONT = FLOOR.minZ + ELEVATOR.depth;
-/** The inside of the car, where you stand to ride. */
-export const ELEVATOR_CAR = {
-  minX: ELEVATOR.x - ELEVATOR.width / 2 + ELEVATOR.wall,
-  maxX: ELEVATOR.x + ELEVATOR.width / 2 - ELEVATOR.wall,
-  minZ: FLOOR.minZ,
-  maxZ: ELEVATOR_FRONT - ELEVATOR.wall,
-} as const;
-
-/** Somewhere inside the car, facing the doors (+z), a little apart from anyone else arriving. */
-export function elevatorSpot(): { x: number; z: number } {
-  return {
-    x: ELEVATOR.x + (Math.random() - 0.5) * 0.7,
-    z: (ELEVATOR_CAR.minZ + ELEVATOR_CAR.maxZ) / 2 + (Math.random() - 0.5) * 0.6,
-  };
-}
-
-export function inElevator(x: number, z: number): boolean {
-  return x > ELEVATOR_CAR.minX && x < ELEVATOR_CAR.maxX && z > ELEVATOR_CAR.minZ && z < ELEVATOR_CAR.maxZ;
-}
-
-/**
- * The ladder to the floors above and below: against the west wall at `z`, up through a hatch in the
- * ceiling and down through one in the floor (every floor has it in the same spot, one long shaft).
- * You climb it at `x`, facing the wall; `hatch` is the hole in the floor and the ceiling.
- */
-export const LADDER = {
-  z: 0,
-  width: 0.62,
-  x: FLOOR.minX + 0.62,
-  hatch: { minX: FLOOR.minX, maxX: FLOOR.minX + 1, minZ: -0.5, maxZ: 0.5 },
-  /** How far in from the wall the trapdoor starts: the ladder goes through a slot along the wall. */
-  slot: 0.24,
-} as const;
-
-/** Where a fire pole can be. `open` is the way into its hole, where its railing has a gap (0 = +z, like rotY). */
-export interface PoleSpot {
-  x: number;
-  z: number;
-  open: number;
-}
-
-/**
- * The fire pole, slid down to the floor below. It goes the whole way down the building, through a hole
- * in every floor but the bottom one (where there's a mat to land on): it takes you down one floor, and
- * on a floor with another below you swing off it through the railing, ready to go again.
- */
-export const POLES: readonly PoleSpot[] = [
-  // Out in the open between the desks and the lounge, where you step out of the elevator.
-  { x: 6.8, z: 1.6, open: Math.PI },
-];
-/** A pole's hole in the floor, the railing round it, and how far from the pole you hang on. */
-export const POLE = { hole: 0.68, rail: 0.9, grip: 0.4, radius: 0.055 } as const;

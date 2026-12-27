@@ -1,18 +1,18 @@
 // The meeting room: calling a meeting, stopping it, and clearing the table.
-import { isAgentEffort, isAgentProvider, type MeetingClientMsg, type MeetingRequest } from '../../../shared/protocol.js';
+import { isAgentEffort, isKnownProvider, type MeetingClientMsg, type MeetingRequest } from '../../../shared/protocol.js';
 import { OPEN_CODE_MODEL_MAX } from '../../../shared/providers.js';
 import { str } from '../../office/input.js';
-import { here } from './common.js';
-import type { HandlerMap, ViewPieces } from './types.js';
+import type { HandlerMap, RoomViewPieces } from './types.js';
 
-export const meetingView: ViewPieces['meeting'] = (_ctx, floor) => floor?.meetings.state() ?? { current: null, past: [] };
+export const meetingView: RoomViewPieces['meeting'] = (ctx) => ctx.room.meetings.state();
 
 export const meetingHandlers = {
   'meeting.start'(ctx, c, msg) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
-    if (!floor) return;
-    if (msg.provider !== undefined && (!isAgentProvider(msg.provider) || !floor.project.agentProviders.includes(msg.provider))) {
+    // The meeting runs in whichever project the caller is looking at: its checkout and worktrees.
+    const floor = ctx.floorOf(c);
+    if (!floor) return ctx.warn(c, 'Pick a project first');
+    if (msg.provider !== undefined && (!isKnownProvider(msg.provider) || !floor.project.agentProviders.includes(msg.provider))) {
       ctx.warn(c, 'Unknown agent provider');
       return;
     }
@@ -31,16 +31,23 @@ export const meetingHandlers = {
       model: msg.model === undefined ? undefined : str(msg.model, OPEN_CODE_MODEL_MAX + 1),
       effort: isAgentEffort(msg.effort) ? msg.effort : undefined,
     };
-    ctx.withSignIn(c, ctx.claudeFor(request.provider ?? floor.workers.officeDefault.provider), () => ctx.withFreshBase(c, floor, () => ctx.warn(c, floor.meetings.start(request, who, c.accountId))));
+    const deps = {
+      dir: floor.dir,
+      workers: floor.meetingWorkers,
+      trees: floor.meetingTrees,
+      postReview: (pr: number, file: string, owner?: string) => {
+        const as = owner ? ctx.signins.ghAs(owner) : undefined;
+        return typeof as === 'string' ? Promise.reject(new Error(as)) : floor.github.review(pr, file, as);
+      },
+    };
+    ctx.withSignIn(c, ctx.claudeFor(request.provider ?? floor.workers.officeDefault.provider), () => ctx.withFreshBase(c, floor, () => ctx.warn(c, ctx.room.meetings.start(request, who, c.accountId, deps))));
   },
   'meeting.stop'(ctx, c) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
-    if (floor) ctx.warn(c, floor.meetings.stop(who));
+    ctx.warn(c, ctx.room.meetings.stop(who));
   },
   'meeting.clear'(ctx, c) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
-    if (floor) ctx.warn(c, floor.meetings.clear(who));
+    ctx.warn(c, ctx.room.meetings.clear(who));
   },
 } satisfies HandlerMap<MeetingClientMsg>;

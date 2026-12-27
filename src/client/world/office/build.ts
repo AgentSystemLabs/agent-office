@@ -1,11 +1,9 @@
 import * as THREE from 'three';
+import { GONG, type Opening } from '../../../shared/layout';
 import type { WallRect } from '../../../shared/decor';
 import type { FloorPalette } from '../../../shared/floors';
 import { street } from '../outside';
-import { cars } from '../../features/cars/world';
-import { scenic } from '../scenic';
 import { toon, toonUnique } from '../toon';
-import { elevator, garageLift } from '../elevator';
 import { gong } from '../../features/gong/world';
 import { jukebox } from '../../features/jukebox/world';
 import { bookshelf } from '../../features/bookshelf/world';
@@ -13,7 +11,6 @@ import { cabinet } from '../../features/cabinet/world';
 import { whiteboard } from '../../features/whiteboard/world';
 import { green, tee } from '../../features/golf/world';
 import { stack } from '../stack';
-import { tower } from '../tower';
 import { hoop } from '../../features/basketball/world';
 import { kitchen } from '../kitchen';
 import { signs } from '../desksigns';
@@ -27,6 +24,8 @@ import { wing } from './wing';
 import { beanbags, desks, kiosks } from './seats';
 import { meetingRoom } from './meeting-room';
 import { loft } from './loft';
+import { mapProps } from './map-props';
+import type { MapPlan } from '../../../shared/maps';
 import type { Fixture, Gives, Site } from './fixture';
 
 // The office floor, put together from its fixtures (see fixture.ts): the room and its walls, the desks
@@ -45,9 +44,8 @@ function floorPlan() {
     walls,
     balcony,
     tee,
-    ...downstairs(cars, street, green, scenic),
+    ...downstairs(street, green),
     plug,
-    tower,
     desks,
     beanbags,
     kiosks,
@@ -66,9 +64,8 @@ function floorPlan() {
     signs,
     loft,
     meetingRoom,
-    elevator,
-    garageLift,
     gong,
+    mapProps,
     hoop,
     whiteboard,
     clearOfStairs,
@@ -79,7 +76,11 @@ function floorPlan() {
 type NoneMissing<Missing extends never> = Missing;
 export type EveryHandleGiven = NoneMissing<Exclude<keyof OfficeHandles, Gives<ReturnType<typeof floorPlan>[number]>>>;
 
-export function buildOffice(): Office {
+export function buildOffice(plan?: MapPlan): Office {
+  const gongProp = plan?.config?.props?.find((p) => p.kind === 'gong');
+  const gongAt = gongProp ? { x: gongProp.x, z: gongProp.z, rotY: gongProp.rotY ?? 0 } : GONG;
+  const extraOpenings: Opening[] = plan?.config?.openings ?? [];
+
   const group = new THREE.Group();
   const colliders: Collider[] = [];
   const interactables: Interactable[] = [];
@@ -104,6 +105,9 @@ export function buildOffice(): Office {
     desks,
     doors,
     inTheWay: [],
+    plan,
+    gongAt,
+    extraOpenings,
     get: (key) => {
       if (!(key in given)) throw new Error(`The office's ${key} isn't built yet: its fixture comes later in the plan`);
       return given[key]!;
@@ -112,9 +116,8 @@ export function buildOffice(): Office {
 
   // Each fixture in turn, with what it hands back.
   const updates: ((t: number, dt: number) => void)[] = [];
-  const levels: ((index: number, count: number, wings: readonly number[]) => void)[] = [];
-  const plan: readonly Fixture[] = floorPlan();
-  for (const fixture of plan) {
+  const fixtures: readonly Fixture[] = floorPlan();
+  for (const fixture of fixtures) {
     const built = fixture(site);
     if (built.group) group.add(built.group);
     if (built.colliders) colliders.push(...built.colliders);
@@ -124,7 +127,13 @@ export function buildOffice(): Office {
       Object.assign(given, { [key]: value });
     }
     if (built.update) updates.push(built.update);
-    if (built.setLevel) levels.push(built.setLevel);
+  }
+
+  const handles = given as OfficeHandles;
+  if (gongProp) {
+    handles.gong.moveTo(gongAt);
+  } else {
+    handles.gong.moveTo(GONG);
   }
 
   const setLook = (p: FloorPalette) => {
@@ -136,10 +145,6 @@ export function buildOffice(): Office {
     }
   };
 
-  const setLevel = (index: number, count: number, wings: readonly number[] = []) => {
-    for (const level of levels) level(index, count, wings);
-  };
-  setLevel(0, 1);
 
   const update = (t: number, dt: number, people: Iterable<{ x: number; y: number; z: number }>) => {
     const near = new Set<Door>();
@@ -159,5 +164,5 @@ export function buildOffice(): Office {
     for (const u of updates) u(t, dt);
   };
 
-  return { ...(given as OfficeHandles), group, colliders, interactables, desks, fixtures: () => walls, setLook, setLevel, update };
+  return { ...(given as OfficeHandles), group, colliders, interactables, desks, fixtures: () => walls, setLook, update };
 }

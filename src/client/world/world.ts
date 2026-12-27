@@ -2,12 +2,13 @@ import type * as THREE from 'three';
 import type { FloorPalette } from '../../shared/floors';
 import { LOFT, WALL_HEIGHT, WALL_T, FLOOR, type DeskDef } from '../../shared/layout';
 import { OFFICE_PLAN, type BoardKey, type MapPlan, type Spot } from '../../shared/maps';
-import { officeNav, wayHome, wayIn, wayToBalcony, type Bounds, type NavGrid, type Pt } from '../../shared/nav';
+import { officeNav, wayHome, wayIn, type Bounds, type NavGrid, type Pt } from '../../shared/nav';
 import type { DungeonView } from './dungeon';
 import type { AirlockView } from './station/airlock';
 import type { Person } from './character';
 import type { Area } from './confetti';
 import type { Gong } from '../features/gong/world';
+import type { MapPropsView } from './office/map-props';
 import type { Collider, DeskView, Interactable, Office } from './types';
 import type { SkyLights } from './sky';
 
@@ -45,6 +46,8 @@ export interface World {
   meetingSign?: THREE.Mesh;
   /** The gong a merged pull request rings, if the map has one. */
   gong?: Gong;
+  /** Custom map props: meeting signs, meeting boards, etc. */
+  mapProps?: MapPropsView;
   nav: NavGrid;
   ways: Ways;
   /** Where confetti rains when a pull request merges, and from how high over each spot. */
@@ -93,12 +96,12 @@ function ceilingOver(x: number, z: number): number {
 }
 
 /**
- * The office as a world. `upstairs` says whether this floor is above the bottom one (no exit door:
- * workers leave by the balcony), and `wing` how many rows its back office is built out (see WING).
+ * The office as a world: one room, one floor. `wing` says how many rows its back office is built
+ * out (see WING).
  */
-export function officeWorld(office: Office, upstairs: () => boolean, wing: () => number): World {
+export function officeWorld(office: Office, wing: () => number, customPlan?: MapPlan): World {
   return {
-    plan: OFFICE_PLAN,
+    plan: customPlan ?? OFFICE_PLAN,
     group: office.group,
     colliders: office.colliders,
     interactables: office.interactables,
@@ -108,11 +111,12 @@ export function officeWorld(office: Office, upstairs: () => boolean, wing: () =>
     meetingBoard: office.meetingBoard,
     meetingSign: office.meetingSign,
     gong: office.gong,
+    mapProps: office.mapProps,
     get nav() {
       return officeNav(wing());
     },
     ways: {
-      home: (seat) => (upstairs() ? { way: wayToBalcony(seat, wing()), chute: true } : { way: wayHome(seat, wing()), chute: false }),
+      home: (seat) => ({ way: wayHome(seat, wing()), chute: false }),
       in: (seat) => wayIn(seat, wing()),
     },
     rain: [
@@ -123,7 +127,7 @@ export function officeWorld(office: Office, upstairs: () => boolean, wing: () =>
     room: { wall: WALL_T, enclosed: false },
     setBeanbags: (out) => office.setBeanbags(out),
     setLook: (p) => office.setLook(p),
-    setProjectName: (name) => office.setProjectName(name),
+    setProjectName: (name) => office.setProjectName?.(name),
     update: (t, dt, people) => office.update(t, dt, people),
   };
 }

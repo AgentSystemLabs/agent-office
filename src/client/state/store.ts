@@ -78,9 +78,9 @@ export interface Slice {
   readonly beforeFloor?: boolean;
 }
 
-/** The floor a message brings with it: you were let in (welcome), or you went to another floor (floor.enter). */
+/** The project a message brings with it: you were let in (welcome), or you picked another project (project.view). */
 function floorOf(m: ServerMsg): FloorView | undefined {
-  return m.t === 'welcome' || m.t === 'floor.enter' ? m : undefined;
+  return m.t === 'welcome' || m.t === 'project.view' ? m : undefined;
 }
 
 /** The worker whose worktree branch a pull request came from, if it is still at a desk. */
@@ -96,7 +96,7 @@ export class Store {
   workers = new Map<string, WorkerInfo>();
   screens = new Map<string, ScreenState>();
   project: ProjectInfo | null = null;
-  /** Every floor of the building, and the one you're on (null while there are none). */
+  /** Every project of the office, and the one whose boards you're looking at (null while there are none). */
   floors: FloorInfo[] = [];
   floor: string | null = null;
   /** Where the office clones new floors to. */
@@ -145,14 +145,9 @@ export class Store {
     this.subs.get(topic)?.forEach((fn) => fn());
   }
 
-  /** The floor you're on. */
+  /** The project whose boards you're looking at. */
   currentFloor(): FloorInfo | undefined {
     return this.floors.find((f) => f.id === this.floor);
-  }
-
-  /** Whether someone is on your floor (people on other floors aren't in the room with you). */
-  onMyFloor(peer: PeerInfo): boolean {
-    return (peer.floor ?? null) === this.floor;
   }
 
   workerAtDesk(deskId: string): WorkerInfo | undefined {

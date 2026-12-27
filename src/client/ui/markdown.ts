@@ -10,19 +10,21 @@ import { h } from './dom';
 const md = new Marked({ gfm: true, breaks: true });
 const mdFile = new Marked({ gfm: true });
 
-const purify = DOMPurify(window);
-purify.addHook('afterSanitizeAttributes', (node) => {
-  if (node.tagName === 'A') {
-    node.setAttribute('target', '_blank');
-    node.setAttribute('rel', 'noopener noreferrer');
-  } else if (node.tagName === 'IMG') {
-    node.setAttribute('loading', 'lazy');
-    node.setAttribute('referrerpolicy', 'no-referrer');
-  } else if (node.tagName === 'INPUT') {
-    // Task list boxes: show them ticked or not, but they don't do anything here.
-    node.setAttribute('disabled', '');
-  }
-});
+const purify = typeof window !== 'undefined' ? DOMPurify(window) : (DOMPurify as any);
+if (purify?.addHook) {
+  purify.addHook('afterSanitizeAttributes', (node: any) => {
+    if (node.tagName === 'A') {
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+    } else if (node.tagName === 'IMG') {
+      node.setAttribute('loading', 'lazy');
+      node.setAttribute('referrerpolicy', 'no-referrer');
+    } else if (node.tagName === 'INPUT') {
+      // Task list boxes: show them ticked or not, but they don't do anything here.
+      node.setAttribute('disabled', '');
+    }
+  });
+}
 
 const ALERTS: Record<string, string> = { NOTE: 'ℹ️ Note', TIP: '💡 Tip', IMPORTANT: '❗ Important', WARNING: '⚠️ Warning', CAUTION: '🛑 Caution' };
 
@@ -82,7 +84,11 @@ function absolutize(root: HTMLElement, itemUrl: string, repoUrl: string) {
     return `${repoUrl}/blob/HEAD/${v.replace(/^\.\//, '')}`;
   };
   for (const a of root.querySelectorAll('a[href]')) a.setAttribute('href', fix(a.getAttribute('href') ?? '', true));
-  for (const img of root.querySelectorAll('img[src]')) img.setAttribute('src', fix(img.getAttribute('src') ?? '', false));
+  for (const img of root.querySelectorAll('img[src]')) {
+    const src = img.getAttribute('src') ?? '';
+    if (src.startsWith('/api/')) continue;
+    img.setAttribute('src', fix(src, false));
+  }
 }
 
 /** Marked's HTML, sanitized, as nodes to put on the page. */
@@ -99,7 +105,7 @@ export function markdown(src: string, itemUrl?: string): HTMLElement {
   }
   el.append(sanitized(md.parse(src, { async: false }) as string));
   const repoUrl = itemUrl ? repoUrlOf(itemUrl) : undefined;
-  if (itemUrl && repoUrl) absolutize(el, itemUrl, repoUrl);
+  if (itemUrl && repoUrl && /^https:\/\/github\.com\//.test(repoUrl)) absolutize(el, itemUrl, repoUrl);
   alerts(el);
   linkify(el, repoUrl);
   return el;

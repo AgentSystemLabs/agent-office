@@ -45,6 +45,7 @@ export interface Interactable {
   deskId?: string;
   decorId?: string;
   seatId?: string;
+  boardId?: string;
   /** Which of POLES, for a fire pole. */
   pole?: number;
   /** Which of CARS (shared/garage.ts), for a car. */
@@ -95,15 +96,10 @@ export interface Office extends OfficeHandles {
   desks: Map<string, DeskView>;
   /** What's already on the walls (boards, the TV, windows…), so pictures don't hang over it (see Site.wall). */
   fixtures(): WallRect[];
-  /** Paints the walls, their trim and the floor in a floor's colors, so each project looks like itself. */
+  /** Paints the walls, their trim and the floor in the office's colors. */
   setLook(p: FloorPalette): void;
-  /**
-   * You're on floor `index` of a building `count` floors tall (0 is the bottom one): the rest of the
-   * building goes up over you and down under you, the street that many storeys down, and only the
-   * bottom floor has its exit door. `wings` is how far each floor's back office is built out, for
-   * the building's outside.
-   */
-  setLevel(index: number, count: number, wings?: readonly number[]): void;
+  /** The project's name on the board where a map shows it (none in the office). */
+  setProjectName?(name: string): void;
   /** Animates the office; doors open for anyone in `people` who comes up to them. */
   update(t: number, dt: number, people: Iterable<{ x: number; y: number; z: number }>): void;
 }

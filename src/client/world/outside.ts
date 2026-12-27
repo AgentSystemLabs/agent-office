@@ -1,7 +1,5 @@
 import * as THREE from 'three';
-import { ELEVATOR, ELEVATOR_FRONT, FLOOR, ROAD, SLAB, STREET_Y, WALL_T } from '../../shared/layout';
-import { LOT, SIDE_LOT } from '../../shared/garage';
-import { STREET_END, shoreX } from '../../shared/scenic';
+import { FLOOR, ROAD, SLAB, STREET_Y, WALL_T } from '../../shared/layout';
 import type { Collider } from './types';
 import type { Fixture, StreetSite } from './office/fixture';
 import { canvasTexture } from './texture';
@@ -10,6 +8,13 @@ import { mergeByMaterial, mesh, textPlane, toon, toonUnique } from './toon';
 const G = STREET_Y;
 /** The building's footprint, walls included. */
 const B = { minX: FLOOR.minX - WALL_T, maxX: FLOOR.maxX + WALL_T, minZ: FLOOR.minZ - WALL_T, maxZ: FLOOR.maxZ + WALL_T } as const;
+/** Where the street stops and the road out runs on, either way along (x). */
+const STREET_END = 110;
+/** The lot in front of the building, out to the sidewalk, and the one down its east side. */
+const LOT = { minX: -30, maxX: 30, minZ: B.maxZ, maxZ: 21 } as const;
+const SIDE_LOT = { minX: B.maxX, maxX: B.maxX + 12, minZ: B.minZ - 2, maxZ: B.maxZ + 4 } as const;
+/** The sea's edge to the west: the lawn ends there. */
+const shoreX = (z: number) => -254 + 5 * Math.sin(z / 37) + 3 * Math.sin(z / 13 + 1);
 /** Parking bays are this wide; the rows of them start at x = -16. */
 const BAY = 3.2;
 
@@ -65,121 +70,7 @@ function groundPlane(w: number, d: number, x: number, y: number, z: number, map:
   return m;
 }
 
-/**
- * Polished concrete with painted bays along the back wall and along the front, and a hatched box
- * to keep clear in front of the elevator, which takes up a bay at the back.
- */
-function garageFloorTexture(): THREE.CanvasTexture {
-  const w = B.maxX - B.minX;
-  const d = B.maxZ - B.minZ;
-  const px = 32; // pixels per meter
-  return canvasTexture(Math.round(w * px), Math.round(d * px), (g) => {
-    g.fillStyle = '#c9ccd4';
-    g.fillRect(0, 0, w * px, d * px);
-    // A few darker blotches, so it isn't a flat slab.
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle = `rgba(90, 96, 110, ${0.015 + Math.random() * 0.025})`;
-      g.beginPath();
-      g.ellipse(Math.random() * w * px, Math.random() * d * px, 10 + Math.random() * 30, 6 + Math.random() * 20, Math.random() * 3, 0, Math.PI * 2);
-      g.fill();
-    }
-    const X = (x: number) => (x - B.minX) * px;
-    const Z = (z: number) => (z - B.minZ) * px;
-    const lift = { minX: ELEVATOR.x - ELEVATOR.width / 2, maxX: ELEVATOR.x + ELEVATOR.width / 2, minZ: ELEVATOR_FRONT, maxZ: ELEVATOR_FRONT + 2.2 };
-    g.fillStyle = '#fffaf0';
-    for (const [z0, z1] of [
-      [B.minZ + 0.3, B.minZ + 5.8],
-      [B.maxZ - 5.8, B.maxZ - 0.3],
-    ]) {
-      for (let x = -16; x <= 16.01; x += BAY) {
-        // Not out of the elevator's shaft and across the box in front of it.
-        if (z0 < lift.maxZ && x > lift.minX - 0.1 && x < lift.maxX + 0.1) continue;
-        g.fillRect(X(x) - 2, Z(z0), 4, (z1 - z0) * px);
-      }
-    }
-    // The box in front of the elevator's doors: a yellow outline, hatched across.
-    g.save();
-    g.beginPath();
-    g.rect(X(lift.minX), Z(lift.minZ), (lift.maxX - lift.minX) * px, (lift.maxZ - lift.minZ) * px);
-    g.clip();
-    g.strokeStyle = '#ffd166';
-    g.lineWidth = 7;
-    for (let d = -3; d < 6; d += 0.45) {
-      g.beginPath();
-      g.moveTo(X(lift.minX + d), Z(lift.minZ));
-      g.lineTo(X(lift.minX + d + 3), Z(lift.maxZ));
-      g.stroke();
-    }
-    g.restore();
-    g.strokeStyle = '#ffd166';
-    g.lineWidth = 8;
-    g.strokeRect(X(lift.minX) + 4, Z(lift.minZ) + 4, (lift.maxX - lift.minX) * px - 8, (lift.maxZ - lift.minZ) * px - 8);
-    // Arrows down the aisle, pointing out to the street.
-    g.fillStyle = '#ffd166';
-    for (const x of [-8, 8]) {
-      const cx = X(x);
-      const cz = Z(0);
-      g.fillRect(cx - 5, cz - 60, 10, 90);
-      g.beginPath();
-      g.moveTo(cx - 22, cz + 30);
-      g.lineTo(cx + 22, cz + 30);
-      g.lineTo(cx, cz + 62);
-      g.closePath();
-      g.fill();
-    }
-  });
-}
 
-/**
- * Downstairs: the open garage under the office's floor slab (see world/stack.ts): concrete
- * walls at the back and on the west side, columns along the open front and east side, and strip
- * lights. The Lambos and Ferraris parked in it are features/cars/world.ts's.
- */
-export function buildGarage(group: THREE.Group, colliders: Collider[]) {
-  const w = B.maxX - B.minX;
-  const d = B.maxZ - B.minZ;
-  const cx = (B.minX + B.maxX) / 2;
-  const cz = (B.minZ + B.maxZ) / 2;
-  const ceiling = -SLAB;
-  const concrete = toon('#d3d6dd');
-  // The slab over it, which is the office's floor, is world/stack.ts's: holes go through it to the floor below.
-
-  group.add(groundPlane(w, d, cx, G + 0.004, cz, garageFloorTexture()));
-
-  // The back and west walls, with a yellow band along them, and the columns and lights: all merged at the end.
-  const parts = new THREE.Group();
-  const wallH = ceiling - G;
-  const yellow = toon('#ffd166');
-  const walls: [number, number, number, number][] = [
-    [B.minX, B.maxX, B.minZ, B.minZ + WALL_T],
-    [B.minX, B.minX + WALL_T, B.minZ, B.maxZ],
-  ];
-  for (const [x0, x1, z0, z1] of walls) {
-    parts.add(mesh(box(x1 - x0, wallH, z1 - z0), concrete, (x0 + x1) / 2, G + wallH / 2, (z0 + z1) / 2));
-    parts.add(mesh(box(x1 - x0 + 0.02, 0.35, z1 - z0 + 0.02), yellow, (x0 + x1) / 2, G + 1.1, (z0 + z1) / 2, false));
-    colliders.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, bottom: G, top: ceiling });
-  }
-  const sign = textPlane('🏎️  GARAGE', { bg: '#2b2d42', color: '#ffd166', size: 64, border: '#ffd166' });
-  sign.scale.multiplyScalar(1.6);
-  sign.position.set(0, G + 2.3, B.minZ + WALL_T + 0.02);
-  group.add(sign);
-
-  // Columns holding up the office, along the open sides and down the middle.
-  const cols: [number, number][] = [];
-  for (const x of [B.maxX - 0.25, -9.6, 0, 9.6]) cols.push([x, B.maxZ - 0.25], [x, 0]);
-  cols.push([B.maxX - 0.25, -6.5], [B.maxX - 0.25, 6.5], [B.maxX - 0.25, B.minZ + 0.25]);
-  const colMat = toon('#e6e8ee');
-  for (const [x, z] of cols) {
-    parts.add(mesh(box(0.5, wallH, 0.5), colMat, x, G + wallH / 2, z));
-    parts.add(mesh(box(0.52, 0.5, 0.52), yellow, x, G + 0.25, z, false));
-    colliders.push({ minX: x - 0.25, maxX: x + 0.25, minZ: z - 0.25, maxZ: z + 0.25, bottom: G, top: ceiling });
-  }
-
-  // Strip lights on the ceiling.
-  const light = toon('#ffffff', { emissive: '#fff4d6' });
-  for (const x of [-13, -4.8, 4.8, 13]) for (const z of [-4.5, 4.5]) parts.add(mesh(box(2.6, 0.07, 0.22), light, x, ceiling - 0.04, z, false));
-  group.add(mergeByMaterial(parts));
-}
 
 export function tree(scale: number): THREE.Group {
   const t = new THREE.Group();

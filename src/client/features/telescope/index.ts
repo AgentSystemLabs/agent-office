@@ -39,7 +39,7 @@ export function installTelescope(ctx: Ctx, deps: TelescopeDeps): TelescopeView {
     () => {
       document.body.classList.remove('telescope-active');
       $('telescope-view').setAttribute('aria-hidden', 'true');
-      ctx.player.enabled = !modalOpen() && !ctx.trip();
+      ctx.player.enabled = !modalOpen();
       ctx.player.clearKeys();
       ctx.hint.invalidate();
       if (!modalOpen()) setTimeout(deps.backToGame, 0);

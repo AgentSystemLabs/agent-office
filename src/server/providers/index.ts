@@ -8,6 +8,7 @@ import { custom } from './custom.js';
 import { dsh } from './dsh.js';
 import { grok } from './grok.js';
 import { muse } from './muse.js';
+import { openfox } from './openfox.js';
 import { opencode } from './opencode.js';
 import { pi } from './pi.js';
 import type { SomeAdapter } from './types.js';
@@ -16,6 +17,7 @@ export type { LaunchPlan, ProviderAdapter, ProviderFloor, SomeAdapter } from './
 
 export const PROVIDERS: Record<AgentProvider, SomeAdapter> = {
   claude,
+  openfox,
   opencode,
   codex,
   grok,
@@ -26,9 +28,14 @@ export const PROVIDERS: Record<AgentProvider, SomeAdapter> = {
   custom,
 };
 
+export function getAdapter(provider: unknown): SomeAdapter | undefined {
+  if (typeof provider !== 'string') return undefined;
+  return provider in PROVIDERS ? PROVIDERS[provider as AgentProvider] : undefined;
+}
+
 /** The hook route /hooks/`route` serves, when it's one (see ProviderAdapter.hook). */
 export function providerHook(route: string): SomeAdapter['hook'] {
-  return providerAdapter(route)?.hook;
+  return getAdapter(route)?.hook;
 }
 
 /** A terminal title that's only an agent's own name ("Claude Code"): not worth showing, whichever agent the worker runs. */
@@ -38,5 +45,5 @@ export function titleNoise(title: string): boolean {
 
 /** The adapter of `provider`, when it's one (workers.json and the wire can hold anything). */
 export function providerAdapter(provider: unknown): SomeAdapter | undefined {
-  return typeof provider === 'string' && Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider as AgentProvider] : undefined;
+  return getAdapter(provider);
 }

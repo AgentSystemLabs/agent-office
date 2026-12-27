@@ -36,6 +36,8 @@ export interface WorkerInfo {
   /** Reasoning effort requested for this worker, when one was chosen. */
   effort?: AgentEffort;
   deskId: string;
+  /** The project it belongs to: its board, its checkout (see FloorInfo). Every project's workers sit in the one room. */
+  project?: string;
   name: string;
   color: string;
   status: WorkerStatus;
@@ -73,6 +75,12 @@ export interface WorkerInfo {
   prOpening?: boolean;
   title?: string;
   sessionId?: string;
+  /**
+   * Where its session can be followed in a browser, when the provider running it has one: its own
+   * web UI, say. A worker's terminal then offers it as a pinned tab, and the office knows nothing
+   * about what is at the address.
+   */
+  sessionUrl?: string;
   exitCode?: number;
   cols: number;
   rows: number;

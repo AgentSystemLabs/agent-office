@@ -1,14 +1,14 @@
-// Every message a browser can send, by type, and the features that keep something per person on a
-// floor. A new feature adds its handler file and a line here.
+// Every message a browser can send, by type, and the features that keep something per person in
+// the room. A new feature adds its handler file and a line here.
 import type { ClientMsg } from '../../../shared/protocol.js';
 import { accountsHandlers } from './accounts.js';
 import { ballHandlers, ballHooks, ballView } from './ball.js';
+import { boardsHandlers, boardsView } from './boards.js';
 import { cabinetHandlers, cabinetHooks, cabinetView } from './cabinet.js';
-import { carHandlers, carHooks, carsView } from './car.js';
 import { changesHandlers, changesHooks } from './changes.js';
 import { decorHandlers, decorView } from './decor.js';
 import { dogHandlers, dogView } from './dog.js';
-import { floorHandlers, projectView } from './floors.js';
+import { floorHandlers, projectsView, projectView } from './floors.js';
 import { githubHandlers, issuesView, pullsView } from './github.js';
 import { jukeboxHandlers, jukeboxView } from './jukebox.js';
 import { meetingHandlers, meetingView } from './meetings.js';
@@ -22,14 +22,14 @@ import { teamHandlers } from './team.js';
 import { usageHandlers } from './usage.js';
 import { whiteboardHandlers, whiteboardHooks, whiteboardView } from './whiteboard.js';
 import { jailView, workerHandlers, workerHooks, workersView } from './workers.js';
-import type { FeatureHooks, HandlerMap, ViewPieces } from './types.js';
+import type { FeatureHooks, HandlerMap, RoomViewPieces, ViewPieces } from './types.js';
 
 /** Each domain's handlers put together, in alphabetical order. */
 export const handlers: HandlerMap<ClientMsg> = {
   ...accountsHandlers,
   ...ballHandlers,
+  ...boardsHandlers,
   ...cabinetHandlers,
-  ...carHandlers,
   ...changesHandlers,
   ...decorHandlers,
   ...dogHandlers,
@@ -50,27 +50,32 @@ export const handlers: HandlerMap<ClientMsg> = {
 };
 
 /**
- * The features that keep something per person on a floor, in the order they let go of it when
- * someone leaves the floor or the office (see FeatureHooks): the order the office has always done it in.
+ * The features that keep something per person in the room, in the order they let go of it when
+ * someone leaves the office (see FeatureHooks).
  */
-export const features: readonly FeatureHooks[] = [workerHooks, changesHooks, whiteboardHooks, ballHooks, carHooks, cabinetHooks];
+export const features: readonly FeatureHooks[] = [workerHooks, changesHooks, whiteboardHooks, ballHooks, cabinetHooks];
 
-/** What someone arriving on a floor is sent (see office/views.ts): a piece from each feature, in the order it has always gone out. */
+/** The room's own pieces: the same for everyone, whoever's project they're looking at. */
+export const roomViews: RoomViewPieces = {
+  workers: workersView,
+  decor: decorView,
+  plan: planView,
+  dog: dogView,
+  jukebox: jukeboxView,
+  cabinet: cabinetView,
+  whiteboard: whiteboardView,
+  meeting: meetingView,
+  ball: ballView,
+  jail: jailView,
+};
+
+/** What someone picking a project is sent (see office/views.ts): a piece from each feature. */
 export const views: ViewPieces = {
   project: projectView,
-  workers: workersView,
+  projects: projectsView,
   issues: issuesView,
   pulls: pullsView,
   queue: queueView,
-  decor: decorView,
-  plan: planView,
   services: servicesView,
-  dog: dogView,
-  ball: ballView,
-  cars: carsView,
-  jail: jailView,
-  jukebox: jukeboxView,
-  whiteboard: whiteboardView,
-  meeting: meetingView,
-  cabinet: cabinetView,
+  boards: boardsView,
 };

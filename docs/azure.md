@@ -27,7 +27,7 @@ What `up` does, in a few minutes:
 5. Gives the machine a static public IP, so its address survives pauses and resizes.
 6. Launches a **Standard_D4as_v5** VM (4 vCPU, 16 GiB) with Ubuntu 24.04 LTS, a 64 GiB Premium SSD and Trusted Launch (secure boot and a virtual TPM). You log in to it as `azureuser`.
 7. Runs the same [`deploy/provision.sh`](../deploy/provision.sh) as [any server](self-hosting.md): Node 22, git, the GitHub CLI, **Claude Code** and the office, under systemd, listening on `127.0.0.1:4600` on the VM. The office keeps its data in `~/agent-office` on the VM and clones projects into `~/workspace/<owner>/<repo>`.
-8. Opens an SSH tunnel and your browser at `http://localhost:4600`. **The first page shows the office password once. Write it down.** The office opens on its elevator: pick a repository and it becomes the first floor.
+8. Opens an SSH tunnel and your browser at `http://localhost:4600`. **The first page shows the office password once. Write it down.** The office opens on its Projects panel: pick a repository and it becomes the first project.
 
 Keep the terminal open while you use the office; Ctrl-C closes the tunnel. Next time, run `deploy/azure.sh open`.
 
@@ -92,7 +92,7 @@ Useful options for `up`:
 - `--location westeurope` picks the region for a new office (`--region` works too). Without it, `up` uses your Azure CLI's default location (`az config set defaults.location=westeurope`), else `eastus`. An office stays in the region it was created in.
 - `--subscription <id or name>` uses another subscription than the Azure CLI's current one. The office's other commands remember it.
 - `--size` and `--disk` set the VM size and disk size.
-- `--project owner/repo` also clones that repo as the office's first floor.
+- `--project owner/repo` also clones that repo as the office's first project.
 - `--allow <ip>` lets more IPs reach SSH from the start.
 - `--name <name>` runs several offices side by side, each in its own resource group, `agent-office-<name>`. Every other command then takes the same `--name`, before or after the command, and the commands the office itself suggests include it.
 - `--claude-token "$(claude setup-token)"`, `--anthropic-api-key`, `--github-token` and `--no-github-token` work as they do on [AWS](aws.md).

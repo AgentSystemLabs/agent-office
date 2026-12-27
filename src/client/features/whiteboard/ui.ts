@@ -39,7 +39,7 @@ let redrawBoard = () => {};
 export function openWhiteboard(net: Net) {
   if (open) return;
   const floor = store.floor;
-  if (!floor) return toast('Take the elevator to a floor first', 'warn');
+  if (!floor) return toast('Pick a project first', 'warn');
   const people = h('div.wb-people');
   const close = h('button.btn.close', { 'aria-label': 'Close', title: 'Close (Esc)' }, '✕');
   const host = h('div.wb-host', {}, h('div.wb-loading', {}, '✏️ Getting the markers out…'));
@@ -105,7 +105,7 @@ export function routeWhiteboardMessage(msg: ServerMsg, net: Net) {
       net.send({ t: 'wb.open' });
       open.app?.resync();
       return;
-    case 'floor.enter':
+    case 'project.view':
       return open.modal.close();
     case 'wb.update':
     case 'wb.pointer':

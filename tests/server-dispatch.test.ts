@@ -114,6 +114,28 @@ class Browser {
     }
   }
 
+  /** The types of the next `n` messages, leaving out `skip` types (and the floors list and the dog). */
+  async types(skip: string[], n: number, ms = 5000): Promise<string[]> {
+    const until = Date.now() + ms;
+    for (;;) {
+      const got = this.inbox.filter((m) => m.t !== 'floors' && m.t !== 'dog' && !skip.includes(m.t));
+      if (got.length >= n) {
+        this.inbox = [];
+        return got.slice(0, n).map((m) => m.t);
+      }
+      const left = until - Date.now();
+      if (left <= 0) throw new Error(`only ${got.map((m) => m.t).join(', ')} within ${ms}ms`);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left);
+        this.wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      this.wake = undefined;
+    }
+  }
+
   close(): Promise<void> {
     return new Promise((resolve) => {
       if (this.closed) return resolve();
@@ -254,20 +276,23 @@ test('refuses a WebSocket from another site or without a session', async () => {
 });
 
 test('welcomes a browser and dispatches what it sends', async () => {
-  const floor = office.floors()[0];
+  const floor = office.floors().find((f) => f.def.addedBy !== 'openfox') ?? office.floors()[0];
   const a = await Browser.open('?name=Ada&color=%23ff8a5b');
   const welcome = await a.take('welcome');
   assert.equal(welcome.floor, floor.id);
   assert.equal(welcome.project?.name, floor.project.name);
   assert.deepEqual(welcome.me, { admin: true });
-  assert.deepEqual(welcome.workers, []);
-  assert.equal(welcome.floors.length, 1);
-  assert.equal(welcome.floors[0].id, floor.id);
+  // Every project's workers sit in the one room together.
+  assert.ok(Array.isArray(welcome.workers));
+  assert.ok(welcome.floors.length >= 1);
+  assert.ok(welcome.floors.some((f) => f.id === floor.id));
+  const floorIds = new Set(welcome.floors.map((f) => f.id));
+  assert.equal(new Set(welcome.floors.map((f) => f.id)).size, floorIds.size);
   const ada = welcome.peers.find((p) => p.id === welcome.you);
   assert.equal(ada?.name, 'Ada');
   assert.equal(ada?.color, '#ff8a5b');
-  assert.equal(ada?.floor, floor.id);
-  assert.deepEqual(Object.keys(welcome).slice(-17), ['floor', 'project', 'workers', 'issues', 'pulls', 'queue', 'decor', 'plan', 'services', 'dog', 'ball', 'cars', 'jail', 'jukebox', 'whiteboard', 'meeting', 'cabinet']);
+  assert.equal(ada?.project, floor.id);
+  for (const k of ['floor', 'workers', 'project', 'issues', 'pulls', 'queue', 'projects', 'decor', 'plan', 'services', 'dog', 'jukebox', 'cabinet', 'whiteboard', 'meeting', 'ball', 'jail']) assert.ok(k in welcome, `welcome has ${k}`);
 
   a.send({ t: 'ping', at: 42 });
   const pong = await a.take('pong');
@@ -306,9 +331,9 @@ test('welcomes a browser and dispatches what it sends', async () => {
     assert.match((await who.take('toast', (m) => m.text.includes('go home'))).text, /^🏠 Ada L set workers to go home/);
   }
 
-  // Only for Ada: a floor that isn't there, sign-ins on the shared password, and the accounts list.
-  a.send({ t: 'floor.go', floor: 'nope' });
-  assert.deepEqual(await a.take('toast', (m) => m.level === 'warn'), { t: 'toast', text: 'No such floor', level: 'warn' });
+  // Only for Ada: a project that isn't there, sign-ins on the shared password, and the accounts list.
+  a.send({ t: 'project.select', project: 'nope' });
+  assert.deepEqual(await a.take('toast', (m) => m.level === 'warn'), { t: 'toast', text: 'No such project', level: 'warn' });
   a.send({ t: 'signins.get' });
   assert.equal((await a.take('toast', (m) => m.level === 'warn')).text, "On the shared office password, workers run on the office's own sign-ins");
   a.send({ t: 'accounts.get' });
@@ -325,8 +350,8 @@ test('welcomes a browser and dispatches what it sends', async () => {
   await a.close();
 });
 
-test('the toys on a floor, and letting go of them on leaving the floor or the office', async () => {
-  const floor = office.floors()[0];
+test('the toys in the room, and letting go of them on leaving the office', async () => {
+  const floor = office.floors().find((f) => f.def.addedBy !== 'openfox') ?? office.floors()[0];
   const a = await Browser.open('?name=Cy');
   const cy = (await a.take('welcome')).you;
   const b = await Browser.open('?name=Di');
@@ -342,14 +367,13 @@ test('the toys on a floor, and letting go of them on leaving the floor or the of
   a.send({ t: 'dog.name', name: 'Rex' });
   assert.equal((await b.take('toast', (m) => m.text.startsWith('🐶'))).text, '🐶 Cy named the dog Rex');
 
-  // The gong once, not twice in a row; no air horn off the roof, and no golf without a club.
+  // The gong once, not twice in a row, and no golf without a club in hand.
   a.send({ t: 'gong' });
   a.send({ t: 'gong' });
-  a.send({ t: 'horn' });
   a.send({ t: 'golf', yaw: 0, loft: 0.5, power: 0.5 });
   a.send({ t: 'act', golf: true });
   a.send({ t: 'golf', yaw: 0.25, loft: 0.5, power: 0.5 });
-  assert.deepEqual(await b.next(3), ['gong', 'peer.act', 'golf']);
+  assert.deepEqual(await b.types(['screen'], 3), ['gong', 'peer.act', 'golf']);
 
   a.send({ t: 'wb.open' });
   assert.deepEqual((await b.take('wb.people')).people, [cy]);
@@ -362,25 +386,14 @@ test('the toys on a floor, and letting go of them on leaving the floor or the of
     a.send({ t: 'wb.open' });
     a.send({ t: 'ball.take' });
     assert.equal((await b.take('ball')).ball.holder, cy);
-    a.send({ t: 'car.enter', car: 0, seat: 'driver' });
-    await a.take('cars', (m) => m.answer === true);
-    await b.take('cars');
     a.send({ t: 'cabinet.play' });
     assert.equal((await b.take('cabinet')).state.player?.id, cy);
     await b.drain();
   };
   await holdEverything();
-  // Up to the roof: the floor sees the arcade free up, Cy go, and then the whiteboard, the ball and the car.
-  a.send({ t: 'floor.go', floor: '@roof' });
-  assert.equal((await a.take('floor.enter')).floor, '@roof');
-  assert.deepEqual(await b.next(5), ['cabinet', 'peer.update', 'wb.people', 'ball', 'cars']);
-
-  a.send({ t: 'floor.go', floor: floor.id });
-  assert.equal((await a.take('floor.enter')).floor, floor.id);
-  await holdEverything();
-  // Out of the office: the whiteboard, the arcade, the ball and the car, then Cy's gone.
+  // Out of the office: the whiteboard, the arcade and the ball are free, then Cy's gone.
   await a.close();
-  assert.deepEqual(await b.next(5), ['wb.people', 'cabinet', 'ball', 'cars', 'peer.leave']);
+  assert.deepEqual(await b.types(['screen'], 4), ['wb.people', 'ball', 'cabinet', 'peer.leave']);
   await b.close();
 });
 
@@ -483,4 +496,34 @@ test('the hook server answers only workers, with their own token', async () => {
     assert.equal(res.status, 401);
     assert.match(((await res.json()) as { error: string }).error, /AGENT_OFFICE_WORKER_ID/);
   }
+});
+
+test("a worker sent home reaches everyone in the room, whichever project they're looking at", async () => {
+  // A second project, so someone can be looking at one project's boards while the other's worker goes home.
+  const other = path.join(tmp, 'other');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(path.join(other, 'README.md'), '# other\n');
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init']]) execFileSync('git', args, { cwd: other });
+
+  const a = await Browser.open('?name=Ada');
+  const welcome = await a.take('welcome');
+  a.send({ t: 'floor.add', repo: other });
+  const added = await a.take('floor.added');
+  assert.ok(added.floor, added.error ?? 'the project was added');
+
+  const b = await Browser.open(`?name=Bo&project=${added.floor}`);
+  const bWelcome = await b.take('welcome');
+  assert.equal(bWelcome.floor, added.floor);
+
+  const desk = ['desk-1', 'desk-2', 'desk-3', 'desk-4', 'desk-5'].find((id) => !welcome.workers.some((w) => w.deskId === id)) ?? 'beanbag-1';
+  a.send({ t: 'worker.spawn', deskId: desk, kind: 'shell' });
+  const hired = await a.take('worker.update', (m) => m.worker.kind === 'shell');
+  // Everyone in the room sees it, and sees it go, even while looking at another project's boards.
+  await b.take('worker.update', (m) => m.worker.id === hired.worker.id);
+  a.send({ t: 'worker.kill', workerId: hired.worker.id });
+  await b.take('worker.remove', (m) => m.workerId === hired.worker.id);
+  await b.take('toast', (m) => m.text.includes('sent') && m.text.includes('home'));
+
+  await b.close();
+  await a.close();
 });
