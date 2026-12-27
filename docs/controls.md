@@ -14,7 +14,7 @@ Back to the [README](../README.md).
 | B | Open a shared shell at an empty desk |
 | R | Resume a sleeping worker (or restart a shell) |
 | X | Send a worker home (frees the desk; a worker with its own worktree asks what to do with it). In the [castle](maps.md#the-castle), the Kingsguard takes it down to the dungeon; on the [space station](maps.md#the-space-station), Security puts it out of the airlock |
-| L | Change the big sign over the desk you face (every desk starts with one: *Front*, *Back*, *Lib*, *Other*) |
+| L | Change the big sign over the desk's pair of desks (each pair starts with one: *Front*, *Back*, *Lib*, *Other*) |
 | O | Open a pull request for a worker on its own branch, or see the one it has (a worker across several projects gets one in each) |
 | N | Go to the worker that has waited longest on someone; again for the next one |
 | F | Hang a picture from the web on a wall (scroll to size it, click to hang it) |
