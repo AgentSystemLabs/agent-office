@@ -15,7 +15,7 @@ import { store } from '../state';
 import { modalOpen, toast } from '../ui/dom';
 import type { Interactable } from '../world/types';
 
-export type PointerParts = Pick<Parts, 'worlds' | 'rooftop' | 'place' | 'you' | 'boards' | 'cards' | 'seating' | 'hoops' | 'emotes' | 'hanging' | 'telescope' | 'hintbar'>;
+export type PointerParts = Pick<Parts, 'worlds' | 'place' | 'you' | 'boards' | 'cards' | 'seating' | 'hoops' | 'emotes' | 'hanging' | 'telescope' | 'hintbar'>;
 
 /** Listens for the mouse over the canvas, registers the aim tick ('aim'), and takes the player's clicks. */
 export function installPointer(ctx: Ctx, core: CoreState, parts: PointerParts) {
@@ -30,8 +30,7 @@ export function installPointer(ctx: Ctx, core: CoreState, parts: PointerParts) {
   let pointer: THREE.Vector2 | null = null;
 
   function pickTarget(): Interactable | null {
-    // Nearly everything you can use is upstairs; down on the street you're under it all, but for the
-    // elevator's stop in the garage.
+    // Nearly everything you can use is in the room; down on the street you're under it all.
     const below = player.pos.y < -SLAB - 1;
     let best: Interactable | null = null;
     let bestD = Infinity;
@@ -53,8 +52,6 @@ export function installPointer(ctx: Ctx, core: CoreState, parts: PointerParts) {
 
   /** What you can use where you are, and what's in the way of looking at it. */
   function usable(): (readonly Interactable[])[] {
-    const roof = parts.rooftop.roof();
-    if (core.upTop && roof) return [roof.interactables];
     return [ctx.world().interactables, ...ctx.usables.lists(), parts.worlds.court()?.interactables ?? []];
   }
 
@@ -88,8 +85,7 @@ export function installPointer(ctx: Ctx, core: CoreState, parts: PointerParts) {
     raycaster.setFromCamera(ndc, camera);
     eye.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
     // (Workers standing in line in the castle carry their spot's interactable: see Court.)
-    const roof = parts.rooftop.roof();
-    const pick = core.upTop && roof ? roof.pickables : [...ctx.world().pickables, ...ctx.usables.pickables()];
+    const pick = [...ctx.world().pickables, ...ctx.usables.pickables()];
     for (const hit of raycaster.intersectObjects(pick, true)) {
       let it: Interactable | undefined;
       let shown = true;

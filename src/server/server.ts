@@ -64,6 +64,7 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
     ctx.sky.stop();
     ctx.themes.stop();
     for (const f of ctx.floors.values()) f.shutdown(keep);
+    ctx.room.stop();
     ctx.building.shutdown(keep);
     ctx.ledger.flush();
     ctx.limits.close();

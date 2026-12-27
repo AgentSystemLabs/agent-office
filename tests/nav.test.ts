@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BALCONY, BALCONY_DOOR, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, PARACHUTE, ROAD, SEATS, STATIONS, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
-import { route, walkable, wayHome, wayIn, wayToBalcony, type Pt } from '../src/shared/nav.js';
+import { EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, ROAD, SEATS, STATIONS, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
+import { route, walkable, wayHome, wayIn, type Pt } from '../src/shared/nav.js';
 
 /** Every place a worker can be on a floor built out `wing` rows, at each build-out there is. */
 const everywhere = (): [DeskDef, number][] => Array.from({ length: WING.rows + 1 }, (_, wing) => [...SEATS, ...STATIONS, ...MEETING_SEATS].filter((d) => deskBuilt(d, wing)).map((d): [DeskDef, number] => [d, wing])).flat();
@@ -43,11 +43,11 @@ function clear(a: Pt, b: Pt, what: string) {
   }
 }
 
-test('a worker called to a meeting walks from the elevator, in through the meeting room door, to beside its chair', () => {
+test('a worker called to a meeting walks in, through the meeting room door, to beside its chair', () => {
   for (const seat of MEETING_SEATS) {
     const way = wayIn(seat);
-    const [x0, z0] = way[0];
-    assert.ok(Math.abs(x0 - ELEVATOR.x) < 0.6 && z0 > ELEVATOR_FRONT && z0 < ELEVATOR_FRONT + 1.2, `${seat.id} steps out of the elevator`);
+    // It comes in by the door (see IN_FROM in nav.ts), then round the furniture.
+    assert.ok(way.length > 2, `${seat.id} has a way in`);
     // It ends beside its chair, and gets there on open floor.
     const [ex, ez] = way[way.length - 1];
     assert.ok(Math.hypot(ex - seat.x, ez - seat.z) < 1.3, `${seat.id} ends beside its chair`);
@@ -58,30 +58,6 @@ test('a worker called to a meeting walks from the elevator, in through the meeti
     const [[ax, az], [bx, bz]] = [way[crossing - 1], way[crossing]];
     const x = ax + ((bx - ax) * (MEETING_ROOM.minZ - az)) / (bz - az);
     assert.ok(x > MEETING_ROOM.door.x0 && x < MEETING_ROOM.door.x1, `${seat.id} goes in by the door (x ${x.toFixed(2)})`);
-  }
-});
-
-test('upstairs, with no exit door, a worker sent home walks out onto the balcony to the railing', () => {
-  for (const [seat, wing] of everywhere()) {
-    const way = wayToBalcony(seat, wing);
-    assert.ok(Math.hypot(way[0][0] - seat.x, way[0][1] - seat.z) < 1.2, `${seat.id} hops down beside its seat`);
-    const out = way.findIndex(([, z]) => z > FLOOR.maxZ);
-    assert.ok(out > 1, `${seat.id} goes out onto the balcony`);
-    for (let i = 2; i < out; i++) {
-      const [x0, z0] = way[i - 1];
-      const [x1, z1] = way[i];
-      const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.2);
-      for (let k = 0; k <= n; k++) {
-        const x = x0 + ((x1 - x0) * k) / n;
-        const z = z0 + ((z1 - z0) * k) / n;
-        assert.ok(walkable(x, z, wing), `${seat.id} (built out ${wing}) walks into something at (${x.toFixed(2)}, ${z.toFixed(2)})`);
-      }
-    }
-    // Through the balcony doors, then straight across to the railing.
-    for (const [x] of way.slice(out - 1)) assert.ok(Math.abs(x - BALCONY_DOOR.u) < BALCONY_DOOR.width / 2 - 0.3, `${seat.id} goes through the balcony doors`);
-    const [jx, jz] = way[way.length - 1];
-    assert.deepEqual([jx, jz], [PARACHUTE.jump.x, PARACHUTE.jump.z]);
-    assert.ok(jz < BALCONY.maxZ && jz > BALCONY.maxZ - 0.6, `${seat.id} ends up at the railing`);
   }
 });
 

@@ -3,10 +3,7 @@ import { GONG, type Opening } from '../../../shared/layout';
 import type { WallRect } from '../../../shared/decor';
 import type { FloorPalette } from '../../../shared/floors';
 import { street } from '../outside';
-import { cars } from '../../features/cars/world';
-import { scenic } from '../scenic';
 import { toon, toonUnique } from '../toon';
-import { elevator, garageLift } from '../elevator';
 import { gong } from '../../features/gong/world';
 import { jukebox } from '../../features/jukebox/world';
 import { bookshelf } from '../../features/bookshelf/world';
@@ -14,7 +11,6 @@ import { cabinet } from '../../features/cabinet/world';
 import { whiteboard } from '../../features/whiteboard/world';
 import { green, tee } from '../../features/golf/world';
 import { stack } from '../stack';
-import { tower } from '../tower';
 import { hoop } from '../../features/basketball/world';
 import { kitchen } from '../kitchen';
 import { signs } from '../desksigns';
@@ -48,9 +44,8 @@ function floorPlan() {
     walls,
     balcony,
     tee,
-    ...downstairs(cars, street, green, scenic),
+    ...downstairs(street, green),
     plug,
-    tower,
     desks,
     beanbags,
     kiosks,
@@ -69,8 +64,6 @@ function floorPlan() {
     signs,
     loft,
     meetingRoom,
-    elevator,
-    garageLift,
     gong,
     mapProps,
     hoop,
@@ -123,7 +116,6 @@ export function buildOffice(plan?: MapPlan): Office {
 
   // Each fixture in turn, with what it hands back.
   const updates: ((t: number, dt: number) => void)[] = [];
-  const levels: ((index: number, count: number, wings: readonly number[]) => void)[] = [];
   const fixtures: readonly Fixture[] = floorPlan();
   for (const fixture of fixtures) {
     const built = fixture(site);
@@ -135,7 +127,6 @@ export function buildOffice(plan?: MapPlan): Office {
       Object.assign(given, { [key]: value });
     }
     if (built.update) updates.push(built.update);
-    if (built.setLevel) levels.push(built.setLevel);
   }
 
   const handles = given as OfficeHandles;
@@ -154,10 +145,6 @@ export function buildOffice(plan?: MapPlan): Office {
     }
   };
 
-  const setLevel = (index: number, count: number, wings: readonly number[] = []) => {
-    for (const level of levels) level(index, count, wings);
-  };
-  setLevel(0, 1);
 
   const update = (t: number, dt: number, people: Iterable<{ x: number; y: number; z: number }>) => {
     const near = new Set<Door>();
@@ -177,5 +164,5 @@ export function buildOffice(plan?: MapPlan): Office {
     for (const u of updates) u(t, dt);
   };
 
-  return { ...(given as OfficeHandles), group, colliders, interactables, desks, fixtures: () => walls, setLook, setLevel, update };
+  return { ...(given as OfficeHandles), group, colliders, interactables, desks, fixtures: () => walls, setLook, update };
 }

@@ -1,4 +1,3 @@
-import { PAVEMENT, type Box } from '../../shared/garage';
 import { BALCONY, FLOOR, ROAD, inWing } from '../../shared/layout';
 import type { AudioCore } from './core';
 import { biquad, envelope, pick, rand } from './dsp';
@@ -19,11 +18,11 @@ export function groundAt(a: AudioCore, feet: Pos): Ground {
   if (a.outdoors) return 'wood';
   if (a.hall) return 'stone';
   const { x, y, z } = feet;
-  const on = (b: Box) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
+  const on = (b: { minX: number; maxX: number; minZ: number; maxZ: number }) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
   // Up on the floor, whatever isn't the office is the landing outside its door, and the steps down from it.
   if (y > -0.5) return on(FLOOR) || on(BALCONY) || inWing(x, z, a.wing) ? 'wood' : 'concrete';
   // The sidewalks run the length of the street, either side of the road.
-  return PAVEMENT.some(on) || (z > ROAD.minZ - 2 && z < ROAD.maxZ + 2) ? 'concrete' : 'grass';
+  return z > ROAD.minZ - 2 && z < ROAD.maxZ + 2 ? 'concrete' : 'grass';
 }
 
 /**

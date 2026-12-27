@@ -4,7 +4,6 @@
  * puts up the one the building's on.
  */
 import type { MapPlan } from '../../shared/maps';
-import { ROOF } from '../../shared/rooftop';
 import { groundAt } from '../player';
 import { store } from '../state';
 import { Court } from '../world/court';
@@ -27,7 +26,7 @@ export const streetOf = (w: World) => w.dungeon?.plan.floor ?? 0;
 /** The office's own map and the maps of their own, and which one the building's on. Needs ctx.office (and ctx.scene) made. */
 export function createWorlds(ctx: Ctx) {
   const { office, scene } = ctx;
-  const theOffice = officeWorld(office, () => office.stack.state.index > 0, () => officeWing());
+  const theOffice = officeWorld(office, () => officeWing());
   let world: World = theOffice;
   /** Whether the building's on an office-style map (the elevator, the balcony, the lounge…). */
   const inOffice = () => world.plan.style === 'office';
@@ -52,7 +51,6 @@ export function createWorlds(ctx: Ctx) {
       if (p.config?.machineMonitor) {
         office.machineMonitor.move(p.config.machineMonitor);
       }
-      office.stack.set(office.stack.state, p);
       return { world: theOffice, court: null, idle: officeIdle };
     }
     let b = built.get(p.id);
@@ -81,7 +79,7 @@ export function createWorlds(ctx: Ctx) {
    * none on the roof or on a map of its own (its hall is its own shape).
    */
   function officeWing(): number {
-    return inOffice() && store.floor !== ROOF ? store.floorPlan.wing : 0;
+    return inOffice() ? store.floorPlan.wing : 0;
   }
 
   /** The top of whatever's underfoot at (x, z) for feet at `y`, in the world you're in: its floor, a step, the street. */

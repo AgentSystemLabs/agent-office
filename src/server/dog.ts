@@ -129,7 +129,7 @@ export class Dog {
 
   /** Someone gave it a pat: it stops, turns to them and wags for everyone to see. */
   pet(by: PeerInfo): boolean {
-    if (by.floor !== this.floorId || by.y > 1) return false;
+    if (by.y > 1) return false;
     const now = Date.now();
     if (now - this.lastPet < 400) return false;
     const at = this.here();

@@ -59,14 +59,11 @@ function fixture(opts: { git?: boolean; rewritten?: Partial<Record<PromptId, str
       return {};
     },
   };
-  const room: MeetingRoom = new MeetingRoom(dir, dataDir, manager, opts.git ? new Worktrees(dir) : undefined, {
+  const trees = opts.git ? new Worktrees(dir) : undefined;
+  const room: MeetingRoom = new MeetingRoom(dataDir, {
     update() {},
     toast: (text) => toasts.push(text),
     hiringPaused: () => undefined,
-    postReview: async (pr, file) => {
-      reviews.push({ pr, file });
-      return `https://github.com/o/r/pull/${pr}#pullrequestreview-1`;
-    },
     prompt: (id) => opts.rewritten?.[id] ?? PROMPTS[id].text,
   });
   const cwd = () => {
@@ -97,7 +94,16 @@ function fixture(opts: { git?: boolean; rewritten?: Partial<Record<PromptId, str
       room.onWorker(w);
     }
   };
-  const start = (req: Partial<MeetingRequest>) => room.start({ pattern: 'debate', prompt: 'Which cache should we use?', roles: [], ...req } as MeetingRequest, 'Ada');
+  const start = (req: Partial<MeetingRequest>) =>
+    room.start(
+      { pattern: 'debate', prompt: 'Which cache should we use?', roles: [], ...req } as MeetingRequest,
+      'Ada',
+      undefined,
+      { dir, workers: manager, trees, postReview: async (pr, file) => {
+        reviews.push({ pr, file });
+        return `https://github.com/o/r/pull/${pr}#pullrequestreview-1`;
+      } },
+    );
   return { dir, room, workers, prompts, typed, toasts, reviews, take, settle, start, cwd, kill: (id: string) => manager.kill(id), close() { room.shutdown(); rmSync(dir, { recursive: true, force: true }); } };
 }
 

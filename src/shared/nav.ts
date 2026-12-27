@@ -1,10 +1,10 @@
-// Getting around a floor on a coarse grid, round the furniture: the dog's walks (server/dog.ts), a
+// Getting around the room on a coarse grid, round the furniture: the dog's walks (server/dog.ts), a
 // worker's way out when it's sent home, and on a map of its own (see shared/maps), a worker's walks
 // about the hall. The office's grid is below; a map builds one from its plan (NavGrid).
-// An office floor built out into the back office (see WING) has more of it to get round: the office's
-// helpers take how many rows it's built out (`wing`), and each level gets a grid of its own.
+// The room built out into the back office (see WING) has more of it to get round: the helpers here
+// take how many rows it's built out (`wing`), and each level gets a grid of its own.
 
-import { BALCONY, BALCONY_DOOR, BEANBAGS, BOOKSHELF, CABINET, DESK_SIZE, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, GONG, JUKEBOX, KIOSK, LADDER, LOFT, MEETING_ROOM, MEETING_SEATS, MEETING_TABLE, PARACHUTE, POLE, POLES, ROAD, STAIRS, STATIONS, WHITEBOARD, WING, builtDesks, plantsAt, wingLevel, wingMinZ, type DeskDef } from './layout.js';
+import { BALCONY, BALCONY_DOOR, BEANBAGS, BOOKSHELF, CABINET, DESK_SIZE, EXIT_DOOR, EXIT_STAIRS, FLOOR, GONG, JUKEBOX, KIOSK, LOFT, MEETING_ROOM, MEETING_SEATS, MEETING_TABLE, ROAD, STAIRS, STATIONS, WHITEBOARD, WING, builtDesks, plantsAt, wingLevel, wingMinZ, type DeskDef } from './layout.js';
 
 
 export type Pt = [number, number];
@@ -58,10 +58,9 @@ function obstacles(wing: number): Obstacles {
   circles.push([12.5, 3.5, 0.5], [14.5, -3.4, 0.5]); // beanbags
   rects.push([-17, -10.75, 11.7, 12.7]); // kitchen counter and fridge
   for (const [x, z, s] of plantsAt(wing)) circles.push([x, z, 0.3 * s]);
-  // The loft's posts, the stairs up to it, and the elevator shaft.
+  // The loft's posts and the stairs up to it.
   for (const x of [LOFT.minX + 0.15, (LOFT.minX + LOFT.maxX) / 2]) circles.push([x, LOFT.minZ + 0.15, 0.14]);
   rects.push([STAIRS.fromX, STAIRS.toX, STAIRS.minZ - 0.1, STAIRS.maxZ]);
-  rects.push([ELEVATOR.x - ELEVATOR.width / 2, ELEVATOR.x + ELEVATOR.width / 2, FLOOR.minZ, ELEVATOR_FRONT]);
   // The gong's frame, as features/gong/world.ts puts it.
   rects.push([GONG.x - GONG.width / 2 - 0.12, GONG.x + GONG.width / 2 + 0.3, GONG.z - 0.3, GONG.z + 0.3]);
   // The whiteboard on its wheels, as features/whiteboard/world.ts puts it.
@@ -75,10 +74,6 @@ function obstacles(wing: number): Obstacles {
   rects.push([CABINET.x - 0.45, FLOOR.maxX, CABINET.z - CABINET.width / 2 - 0.02, CABINET.z + CABINET.width / 2 + 0.02]);
   // The bookshelf against the south wall, as features/bookshelf/world.ts puts it.
   rects.push([BOOKSHELF.x - BOOKSHELF.width / 2 - 0.04, BOOKSHELF.x + BOOKSHELF.width / 2 + 0.04, BOOKSHELF.z - BOOKSHELF.depth / 2 - 0.03, FLOOR.maxZ]);
-  // The ladder up the west wall, and the fire poles: a hole with a railing round it, or a landing mat.
-  // Which spot has which changes floor by floor, so the dog keeps off both.
-  rects.push([FLOOR.minX, FLOOR.minX + 0.3, LADDER.z - LADDER.width / 2 - 0.05, LADDER.z + LADDER.width / 2 + 0.05]);
-  for (const p of POLES) rects.push([p.x - POLE.rail - 0.05, p.x + POLE.rail + 0.05, p.z - POLE.rail - 0.05, p.z + POLE.rail + 0.05]);
   // The overflow bean bags and their lap desks. They're only out while every desk is taken, but they
   // always come out in the same spots, so the dog keeps off those.
   for (const b of BEANBAGS) {
@@ -387,8 +382,6 @@ class Heap {
 
 /** Just inside the exit door, in the west wall. */
 const EXIT: Pt = [FLOOR.minX + 0.45, EXIT_DOOR.u];
-/** Just inside the balcony doors, in the south wall. */
-const BALCONY_IN: Pt = [BALCONY_DOOR.u, FLOOR.maxZ - 0.45];
 /** Down the middle of the steps outside it. */
 const STEPS_X = (EXIT_STAIRS.minX + EXIT_STAIRS.maxX) / 2;
 /** Along the near sidewalk, between the lot and the trees planted in it. */
@@ -396,12 +389,12 @@ const SIDEWALK_Z = ROAD.minZ - 1.7;
 /** How far west along the sidewalk they get before they're gone. */
 const WALK_OFF_X = -38;
 
-/** Where a worker called to a meeting comes in: out of the elevator. */
-const IN_FROM: Pt = [ELEVATOR.x, ELEVATOR_FRONT + 0.5];
+/** Where a worker called to a meeting comes in: through the office doors. */
+const IN_FROM: Pt = [FLOOR.minX + 1.2, 6.5];
 
 /**
- * A worker's walk in to its seat when it's called to a meeting: out of the elevator and round the
- * furniture to beside its chair (the last point), on whichever side is the shorter way, where it hops on.
+ * A worker's walk in to its seat when it's called to a meeting: in and round the furniture to beside
+ * its chair (the last point), on whichever side is the shorter way, where it hops on.
  */
 export function wayIn(seat: DeskDef, wing = 0): Pt[] {
   return officeNav(wing).wayTo(IN_FROM, seat);
@@ -417,15 +410,6 @@ export function wayHome(seat: DeskDef, wing = 0): Pt[] {
   const inside = wayTo(seat, EXIT, wing);
   const { landingZ1, steps, run } = EXIT_STAIRS;
   return [...inside, [STEPS_X, EXIT_DOOR.u], ...walkOff([STEPS_X, landingZ1 + (steps - 1) * run + 0.6])];
-}
-
-/**
- * The same walk on a floor above the bottom one, which has no exit door: round the furniture to the
- * balcony doors, out across the balcony and up to its railing (PARACHUTE.jump), where it goes over.
- */
-export function wayToBalcony(seat: DeskDef, wing = 0): Pt[] {
-  const inside = wayTo(seat, BALCONY_IN, wing);
-  return [...inside, [BALCONY_DOOR.u, BALCONY.minZ + 0.4], [PARACHUTE.jump.x, PARACHUTE.jump.z]];
 }
 
 /** From `from`, down on the street, over to the near sidewalk and off along it to the west, where they're gone. */

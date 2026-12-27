@@ -436,7 +436,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   };
   paintLeave();
 
-  // Where the elevator clones new projects on the office's machine. Admins move it.
+  // Where the Projects panel clones new projects on the office's machine. Admins move it.
   const dirInput = h('input', { type: 'text', placeholder: '~/Workspace', 'aria-label': 'Workspace folder', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const dirSave = h('button.btn.primary', { type: 'button' }, 'Save');
   const dirDefault = h('button.btn', { type: 'button' }, 'Use the default');
@@ -450,9 +450,9 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     dirRow.classList.toggle('hidden', !admin);
     dirActions.classList.toggle('hidden', !admin || !custom);
     dirNote.textContent =
-      `New projects from the elevator are cloned into ${dir}/<owner>/<repo> on the office’s machine.` +
+      `New projects are cloned into ${dir}/<owner>/<repo> on the office’s machine.` +
       (custom && by && at ? ` Set by ${by} ${timeAgo(at)}.` : '') +
-      (admin ? ' A checkout of the same repository that’s already there is used as it is. Floors you already have stay where they are.' : ' An admin can move it.');
+      (admin ? ' A checkout of the same repository that’s already there is used as it is. Projects you already have stay where they are.' : ' An admin can move it.');
   };
   paintDir();
   const saveDir = () => {

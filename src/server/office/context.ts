@@ -26,6 +26,7 @@ import type { OfficePrompts } from '../prompts.js';
 import type { LeaveOnMerge } from '../leave-on-merge.js';
 import type { ChatLog } from '../history.js';
 import type { Arcade, HighScores } from '../cabinet.js';
+import type { Room } from '../room.js';
 import type { AgentProvider, FloorInfo, Me, ServerMsg, ServiceInfo, ServicesState, SignInKind } from '../../shared/protocol.js';
 import type { Client } from './client.js';
 import type { Spot } from './input.js';
@@ -50,15 +51,18 @@ export interface Core {
   officeName: string;
   /** The models each provider's own CLI lists, for the ones that list them (see models.ts). */
   models: Partial<Record<AgentProvider, ModelCatalogue>>;
-  /** The building: a floor per project, each with its own workers, boards and queue. */
+  /** The building: a project per checkout, each with its own workers, boards and queue. */
   building: Building;
   /** The office's built-in integrations: OpenFox, GitHub & GitLab projects, Jira boards. */
   integrations: Integrations;
+  /** The projects, by id. Every project's workers sit in the one room together. */
   floors: Map<string, Floor>;
 }
 
 /** Made once the hook server listens, before any floor opens (office/services.ts). */
 export interface BuildingServices {
+  /** The room itself: desk signs, the back office, pictures, jukebox, whiteboard, arcade, ball, dog, meeting room, jail. */
+  room: Room;
   sky: Sky;
   themes: Themes;
   maps: Maps;
@@ -100,32 +104,35 @@ export interface Messaging {
   sendTo(c: Client, msg: ServerMsg): void;
   broadcast(msg: ServerMsg, except?: string, droppable?: boolean): void;
   toastAll(text: string, level?: ToastLevel): void;
-  /** To everyone on one floor. */
+  /** To everyone looking at project `floor`'s boards, and to `c` if it's them. */
   toFloor(floor: Floor, msg: ServerMsg, droppable?: boolean): void;
   toastFloor(floor: Floor | undefined, text: string, level?: ToastLevel): void;
-  /** To everyone else on the same floor as `c`: nobody on another floor can see them. */
+  /** To everyone else in the room, but `c`: there is one room, so that's everyone else. */
   toNeighbors(c: Client, msg: ServerMsg, droppable?: boolean): void;
   /** Tells just this person why their request didn't happen; nothing when there's no error. */
   warn(c: Client, error: string | undefined): void;
 }
 
-/** The building's floors (office/floors.ts). */
+/** The projects (office/floors.ts). */
 export interface FloorHelpers {
+  /** The project `c` has picked, whose boards they're looking at. */
   floorOf(c: Client): Floor | undefined;
-  /** The floor a worker sits on. Worker ids are unique across the building. */
+  /** The project a worker belongs to. Worker ids are unique across the office. */
   workerFloor(workerId: string): Floor | undefined;
   floorInfos(): FloorInfo[];
-  /** The elevator's counts change with every worker update; tell everyone at most a few times a second. */
+  /** The projects' counts change with every worker update; tell everyone at most a few times a second. */
   floorsChanged(): void;
   /** Drops a `floorsChanged` still waiting to go out (the office is closing). */
   cancelFloorsChanged(): void;
-  /** Where someone arriving goes: the floor they asked for, else the first one there is. */
+  /** Where someone arriving goes: the project they asked for, else the first one there is. */
   arrivalFloor(wanted: string | null): Floor | undefined;
   /**
-   * Takes `floor` off the building (already out of floors.json): everyone on it rides the elevator to
-   * the next floor, or out to the lobby if it was the last (the roof goes with it), and its workers stop.
+   * Takes `floor` off the office (already out of floors.json): its workers stop, and whoever was
+   * looking at its boards is shown the next project's.
    */
   closeFloor(floor: Floor, who: string): void;
+  /** The room's own state changed (a sign, a picture, the dog…): tell everyone at most a few times a second. */
+  roomChanged(): void;
 }
 
 /** Who's signed in (office/people.ts). */
@@ -140,16 +147,14 @@ export interface People {
   accountsChanged(): void;
 }
 
-/** Going between floors (office/navigation.ts). */
+/** Picking which project's boards you look at (office/navigation.ts). */
 export interface Navigation {
   /**
-   * Takes `c` to another floor: everyone sees them leave and arrive, and they get the new floor's
-   * everything. They arrive in the elevator, or `at` the spot they came by.
+   * Picks `floor` for `c`: they get its boards and checkout, and everyone sees which project they're
+   * looking at. They stay where they stand in the room.
    */
-  goToFloor(c: Client, floor: Floor, at?: Spot): void;
-  /** Up to the rooftop bar, by elevator. */
-  goToRoof(c: Client): void;
-  /** Out to the lobby, where the elevator has nowhere to go: the building's last floor was taken off. */
+  goToFloor(c: Client, floor: Floor): void;
+  /** No project left to look at: the office has none. */
   toLobby(c: Client): void;
 }
 

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { DESKS, DESK_SIZE, FLOOR, SLAB, WALL_HEIGHT, WALL_T, WING, WING_DESKS, deskSeat, wingMinZ, wingRowZ } from '../../../shared/layout';
+import type { Opening } from '../../../shared/layout';
 import type { NightParts } from '../outside';
 import { mesh, roundedBox, toon } from '../toon';
-import { wingWindows } from '../tower';
 import type { Collider, DeskView, Interactable } from '../types';
 import type { Fixture } from './fixture';
 import { PALETTE, box, type Looks } from './materials';
@@ -10,7 +10,12 @@ import { pendant } from './props';
 import { buildDesk } from './seats';
 import { wallRun, wetPane, windowIn } from './shell';
 
-// The back office through the north wall, built out a row of desks at a time as the floor fills up.
+// The back office through the north wall, built out a row of desks at a time as the room fills up.
+
+/** A window in each row of the back office, in the building's east wall. */
+export function wingWindows(level: number): Opening[] {
+  return Array.from({ length: level }, (_, i) => ({ wall: 'east' as const, u: wingRowZ(i + 1), width: 2.4, y0: 1.1, y1: 3.3 }));
+}
 
 /** The back office, as far as it's built out (see WING). */
 export interface WingView {

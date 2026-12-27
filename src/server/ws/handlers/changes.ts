@@ -50,8 +50,8 @@ export const changesHandlers = {
 } satisfies HandlerMap<ChangesClientMsg>;
 
 export const changesHooks: FeatureHooks = {
-  leaving(_ctx, c, was) {
-    if (was) was.changes.unwatchAll(c.id);
+  closed(ctx, c) {
+    for (const f of ctx.floors.values()) f.changes.unwatchAll(c.id);
   },
   closedOn: (_ctx, c, floor) => floor.changes.unwatchAll(c.id),
 };

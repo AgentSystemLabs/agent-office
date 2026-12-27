@@ -8,7 +8,6 @@ import { Net } from './net';
 import { AVATAR_COLORS, loadProfile, loadSettings, saveProfile, store } from './state';
 import { randomLook } from '../shared/avatar';
 import { cloneLabel } from '../shared/floors';
-import { ROOF } from '../shared/rooftop';
 import { DESK_BY_ID, nextFreeSeat } from '../shared/layout';
 import { isAsleep } from '../shared/status';
 import type { AgentEffort, AgentProvider, FloorInfo, WorkerInfo } from '../shared/protocol';
@@ -60,7 +59,6 @@ net.onMessage((msg) => {
       // Back from a restart on another version: this page's code is stale, so load the new one.
       if (!bootVersion) bootVersion = msg.version;
       else if (msg.version !== bootVersion) return location.reload();
-      offTheRoof();
       // After a reconnect the server has forgotten which terminal we had open, and what we're doing.
       sendDoing(true);
       const openId = openTerminalFor();
@@ -69,9 +67,6 @@ net.onMessage((msg) => {
       if (watching && store.workers.has(watching.workerId)) net.send({ t: 'changes.watch', ...watching });
       break;
     }
-    case 'floor.enter':
-      offTheRoof();
-      break;
     case 'toast':
       toast(msg.text, msg.level);
       break;
@@ -87,39 +82,32 @@ net.onMessage((msg) => {
   }
 });
 
-/** Nothing to see up on the roof from here: down to the first floor instead (the 3D office left you up there, say). */
-function offTheRoof() {
-  if (store.floor !== ROOF) return;
-  const to = store.floors.find((f) => !f.cloning);
-  if (to) net.send({ t: 'floor.go', floor: to.id });
-}
-
 // ---- The floor you're on ------------------------------------------------------------------------
 const floorSelect = $('floor') as HTMLSelectElement;
 const floorLabel = (f: FloorInfo) => `${f.name}${f.cloning ? ` (${cloneLabel(f.clone)})` : f.waiting ? ` · 🙋 ${f.waiting}` : ''}`;
 
 function renderFloors() {
   const options = store.floors.map((f) => h('option', { value: f.id, disabled: !!f.cloning }, floorLabel(f)));
-  if (!store.floors.length) options.push(h('option', { value: '' }, 'No floors yet'));
+  if (!store.floors.length) options.push(h('option', { value: '' }, 'No projects yet'));
   floorSelect.replaceChildren(...options);
   floorSelect.value = store.floor ?? '';
   floorSelect.disabled = store.floors.length < 2;
   const p = store.project;
   const f = store.currentFloor();
-  $('floor-meta').textContent = p ? [p.branch && `⎇ ${p.branch}`, f?.repo ?? p.dir, f && `👥 ${f.people} here`].filter(Boolean).join(' · ') : store.floors.length ? '' : 'Add a project from the elevator in the 3D office.';
+  $('floor-meta').textContent = p ? [p.branch && `⎇ ${p.branch}`, f?.repo ?? p.dir].filter(Boolean).join(' · ') : store.floors.length ? '' : 'Add a project from the 🗂️ Projects panel in the 3D office.';
   // Someone waiting on another floor: a way straight there.
   const elsewhere = store.floors.filter((o) => o.id !== store.floor && o.waiting > 0 && !o.cloning);
   const box = $('elsewhere');
   box.classList.toggle('hidden', !elsewhere.length);
   box.replaceChildren(
     ...elsewhere.map((o) =>
-      h('button.btn.lite-go', { type: 'button', onclick: () => net.send({ t: 'floor.go', floor: o.id }) }, `🙋 ${o.waiting} waiting on ${o.name}`, h('span', { 'aria-hidden': 'true' }, '→')),
+      h('button.btn.lite-go', { type: 'button', onclick: () => net.send({ t: 'project.select', project: o.id }) }, `🙋 ${o.waiting} waiting on ${o.name}`, h('span', { 'aria-hidden': 'true' }, '→')),
     ),
   );
   renderTitle();
 }
 floorSelect.addEventListener('change', () => {
-  if (floorSelect.value && floorSelect.value !== store.floor) net.send({ t: 'floor.go', floor: floorSelect.value });
+  if (floorSelect.value && floorSelect.value !== store.floor) net.send({ t: 'project.select', project: floorSelect.value });
 });
 store.on('floors', renderFloors);
 store.on('floor', renderFloors);
@@ -155,6 +143,7 @@ function workerCard(w: WorkerInfo): HTMLElement {
           ? w.task?.summary && `✅ ${w.task.summary}`
           : (w.task?.summary ?? w.activity);
   const sub = [
+    w.project && w.project !== store.project?.name ? `🗂️ ${w.project}` : undefined,
     w.kind === 'agent' ? `⚙️ ${providerLabel(w.provider, store.project)}${badge ? ` · ${badge}` : ''}` : '🐚 shell',
     desk && (desk.station ? `📌 ${desk.label}` : desk.label),
     w.worktree && `🌿 ${w.worktree.branch}`,

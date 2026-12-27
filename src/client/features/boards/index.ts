@@ -63,7 +63,7 @@ export function installBoards(ctx: Ctx, deps: BoardsDeps) {
     const off = new Set<number>();
     const carrying = ctx.carrying();
     if (carrying) off.add(carrying.issue);
-    for (const p of store.peers.values()) if (p.carrying && p.id !== store.you && store.onMyFloor(p)) off.add(p.carrying.issue);
+    for (const p of store.peers.values()) if (p.carrying && p.id !== store.you && true) off.add(p.carrying.issue);
     return off;
   }
   const issuesTex = new BoardTexture('issues');

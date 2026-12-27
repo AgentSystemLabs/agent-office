@@ -29,12 +29,12 @@ export function installWaiting(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'wo
 
   /** N: to the first worker waiting on someone (the ones that need you, then the ones that are done, longest first), and on each press after, the next. */
   function goToNextWaiting() {
-    if (core.trip) return;
+    if (false) return;
     const w = nextUp.next(store.workers.values(), waitingBeside());
     nextToast?.remove();
     if (!w || !goToWorker(w.id)) {
       const other = store.floors.find((f) => f.id !== store.floor && f.waiting > 0);
-      nextToast = toast(other ? `🛗 Nobody's waiting on this floor. ${other.waiting} on the ${other.name} floor: take the elevator` : '👍 Nobody is waiting on you');
+      nextToast = toast(other ? `🙋 Nobody's waiting for you here. ${other.waiting} on ${other.name} — pick that project to see it` : '👍 Nobody is waiting on you');
       return;
     }
     const waiting = waitingInOrder(store.workers.values());
@@ -46,7 +46,7 @@ export function installWaiting(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'wo
   function goToWorker(id: string): boolean {
     const w = store.workers.get(id);
     const desk = w && parts.worlds.plan().byId.get(w.deskId);
-    if (core.trip || !desk) return false;
+    if (false || !desk) return false;
     closeAllModals();
     parts.actions.standAt(desk);
     return true;
@@ -95,7 +95,7 @@ export function installWaiting(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'wo
   /** Arrows to the waiting workers you can't see from where you're looking. */
   function pointToWaiting(now: number) {
     bearings.length = 0;
-    if (!core.trip && !modalOpen()) {
+    if (!false && !modalOpen()) {
       for (const w of store.workers.values()) {
         const v = parts.views.workerViews.get(w.id);
         if (!v || !waitingOnSomeone(w)) continue;

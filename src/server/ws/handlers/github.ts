@@ -15,7 +15,7 @@ export const githubHandlers = {
   },
   'gh.merge'(ctx, c, msg) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
+    const floor = ctx.floorOf(c);
     const n = num(msg.number);
     const method = (['squash', 'merge', 'rebase'] as const).find((m) => m === msg.method);
     if (!floor || !Number.isSafeInteger(n) || n <= 0 || !method) return;
@@ -34,7 +34,7 @@ export const githubHandlers = {
   },
   'gh.comment'(ctx, c, msg) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
+    const floor = ctx.floorOf(c);
     const n = num(msg.number);
     const kind = msg.kind === 'pull' ? 'pull' : 'issue';
     if (!floor || !Number.isSafeInteger(n) || n <= 0) return;
@@ -57,7 +57,7 @@ export const githubHandlers = {
   },
   'gh.close'(ctx, c, msg) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
+    const floor = ctx.floorOf(c);
     const n = num(msg.number);
     const kind = msg.kind === 'issue' || msg.kind === 'pull' ? msg.kind : undefined;
     if (!floor || !Number.isSafeInteger(n) || n <= 0 || !kind) return;
@@ -78,7 +78,7 @@ export const githubHandlers = {
   },
   'gh.labels'(ctx, c, msg) {
     const who = c.peer.name;
-    const floor = here(ctx, c);
+    const floor = ctx.floorOf(c);
     const n = num(msg.number);
     const kind = msg.kind === 'issue' || msg.kind === 'pull' ? msg.kind : undefined;
     if (!floor || !Number.isSafeInteger(n) || n <= 0 || !kind) return;

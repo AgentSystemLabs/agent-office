@@ -1,9 +1,8 @@
-// The building's floors: opening every floor of the building and waiting for its workers, and
-// watching for floors being added or taken off.
+// The office's projects: opening every project of the office and waiting for its workers, and
+// watching for projects being added or taken off.
 import { existsSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import type { FloorInfo, ServerMsg } from '../../shared/protocol.js';
-import { ROOF } from '../../shared/rooftop.js';
 import type { FloorDef } from '../building.js';
 import { Floor, type FloorContext } from '../floor.js';
 import type { Client } from './client.js';
@@ -13,8 +12,8 @@ import type { Ctx, FloorHelpers, FloorsOpen } from './context.js';
 const SLOW_CLIENT_BYTES = 10 * 1024 * 1024;
 
 export function floorHelpers(ctx: Ctx): FloorHelpers {
-  const floorOf = (c: Client): Floor | undefined => (c.peer.floor ? ctx.floors.get(c.peer.floor) : undefined);
-  /** The floor a worker sits on. Worker ids are unique across the building. */
+  const floorOf = (c: Client): Floor | undefined => (c.peer.project ? ctx.floors.get(c.peer.project) : undefined);
+  /** The project a worker belongs to. Worker ids are unique across the office. */
   const workerFloor = (workerId: string): Floor | undefined => {
     for (const f of ctx.floors.values()) if (f.workers.get(workerId)) return f;
     return undefined;
@@ -30,14 +29,11 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
               name: d.name,
               repo: d.repo,
               dir: d.dir,
-              palette: d.palette,
               addedBy: d.addedBy,
               addedAt: d.addedAt,
               workers: 0,
               busy: 0,
               waiting: 0,
-              people: 0,
-              wing: 0,
             };
         if (f) ctx.integrations.decorateFloor(f, info);
         return info;
@@ -47,7 +43,6 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
         name: d.name,
         repo: d.repo,
         dir: d.dir,
-        palette: d.palette,
         addedBy: d.addedBy,
         addedAt: d.addedAt,
         cloning: true,
@@ -55,13 +50,11 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
         workers: 0,
         busy: 0,
         waiting: 0,
-        people: 0,
-        wing: 0,
       })),
     ];
     return ctx.integrations.sortFloors(list);
   };
-  // The elevator's counts change with every worker update; tell everyone at most a few times a second.
+  // The projects' counts change with every worker update; tell everyone at most a few times a second.
   let floorsSent = '';
   let floorsTimer: NodeJS.Timeout | undefined;
   const floorsChanged = () => {
@@ -74,26 +67,34 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
       ctx.broadcast({ t: 'floors', floors: list });
     }, 250);
   };
-  /** Where someone arriving goes: the floor they asked for, else the first one there is. */
+  // The room's own state changes with the same kind of updates; same deal.
+  let roomTimer: NodeJS.Timeout | undefined;
+  const roomChanged = () => {
+    roomTimer ??= setTimeout(() => {
+      roomTimer = undefined;
+      const dog = ctx.room?.dog.view() ?? null;
+      if (dog) ctx.broadcast({ t: 'dog', dog });
+    }, 250);
+  };
+  /** Where someone arriving goes: the project they asked for, else the first one there is. */
   const arrivalFloor = (wanted: string | null): Floor | undefined => {
-    if (wanted === ROOF) return undefined;
     const floor = (wanted && ctx.floors.get(wanted)) || ctx.floors.get(ctx.building.list()[0]?.id ?? '');
     return floor;
   };
 
   /**
-   * Takes `floor` off the building (already out of floors.json): everyone on it rides the elevator to
-   * the next floor, or out to the lobby if it was the last (the roof goes with it), and its workers stop.
+   * Takes `floor` off the office (already out of floors.json): its workers stop, and whoever was
+   * looking at its boards is shown the next project's.
    */
   const closeFloor = (floor: Floor, who: string) => {
     const { name } = floor.def;
     const next = ctx.floors.get(ctx.building.list()[0]?.id ?? '');
     for (const c of ctx.clients.values()) {
-      if (c.peer.floor === floor.id || (!next && c.peer.floor === ROOF)) {
+      if (c.peer.project === floor.id) {
         if (next) ctx.goToFloor(c, next);
         else ctx.toLobby(c);
-        ctx.sendTo(c, { t: 'toast', text: next ? `🛗 ${who} took ${name} off the building, so you rode the elevator to ${next.def.name}` : `🛗 ${who} took ${name}, the last floor, off the building`, level: 'warn' });
-      } else ctx.sendTo(c, { t: 'toast', text: `🛗 ${who} took ${name} off the building`, level: 'info' });
+        ctx.sendTo(c, { t: 'toast', text: next ? `🛗 ${who} took ${name} off the office, so you're looking at ${next.def.name} now` : `🛗 ${who} took ${name}, the last project, off the office`, level: 'warn' });
+      } else ctx.sendTo(c, { t: 'toast', text: `🛗 ${who} took ${name} off the office`, level: 'info' });
     }
     ctx.floors.delete(floor.id);
     floor.shutdown();
@@ -102,12 +103,12 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
     ctx.pumpQueues();
   };
 
-  return { floorOf, workerFloor, floorInfos, floorsChanged, cancelFloorsChanged: () => clearTimeout(floorsTimer), arrivalFloor, closeFloor };
+  return { floorOf, workerFloor, floorInfos, floorsChanged, roomChanged, cancelFloorsChanged: () => { clearTimeout(floorsTimer); clearTimeout(roomTimer); }, arrivalFloor, closeFloor };
 }
 
 /**
- * Opens every floor of the building, with what they need of the office (see FloorContext), and waits
- * until the workers still running from the last office are back at their desks.
+ * Opens every project of the office, with what each needs of the office (see FloorContext), and
+ * waits until the workers still running from the last office are back at their desks.
  */
 export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen> {
   const { cfg, floors, clients } = ctx;
@@ -150,12 +151,7 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
       ctx.machine.workersChanged();
       ctx.floorsChanged();
     },
-    people: (floor) => {
-      let n = 0;
-      for (const c of clients.values()) if (c.peer.floor === floor.id) n++;
-      return n;
-    },
-    peers: (floor) => [...clients.values()].filter((c) => c.peer.floor === floor.id).map((c) => c.peer),
+    peers: () => [...clients.values()].map((c) => c.peer),
     leaveOnMerge: () => ctx.leaveOnMerge.on,
     floor: (id) => floors.get(id),
     pullsChanged: (floor) => {
@@ -165,6 +161,8 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
     locksUp: () => !!ctx.maps.plan().sendHome?.keeps,
     runAs: ctx.signins,
     ghAs: (owner) => (owner ? ctx.signins.ghAs(owner) : undefined),
+    floors,
+    room: ctx.room,
   };
 
   /** Whether a worker on `from` works in `on`'s project too (see WorkerInfo.repos). */
@@ -173,7 +171,7 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
   const openFloor = (def: FloorDef): Floor | undefined => {
     if (floors.has(def.id)) return floors.get(def.id);
     if (!existsSync(def.dir)) {
-      console.error(`agent-office: the ${def.name} floor's checkout is gone (${def.dir}) — it stays closed until it's back`);
+      console.error(`agent-office: the ${def.name} project's checkout is gone (${def.dir}) — it stays closed until it's back`);
       return undefined;
     }
     try {
@@ -181,14 +179,14 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
       floors.set(def.id, floor);
       return floor;
     } catch (err) {
-      console.error(`agent-office: couldn't open the ${def.name} floor: ${(err as Error).message}`);
+      console.error(`agent-office: couldn't open the ${def.name} project: ${(err as Error).message}`);
       return undefined;
     }
   };
 
   ctx.openFloor = openFloor;
 
-  // OpenFox's projects are floors of their own (merged into the building's, never swapped for them).
+  // OpenFox's projects are projects of their own (merged into the office's, never swapped for them).
   const syncOpenFoxFloors = async () => {
     try {
       const defs = await ctx.integrations.listFloors();
@@ -211,11 +209,11 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
     for (const floor of floors.values()) void floor.queue.syncFromAdapter();
   }, 3000).unref();
 
-  // Started in a project: it's a floor too (the one it has always been).
+  // Started in a project: it's a project too (the one it has always been).
   if (cfg.project) ctx.building.ensureLocal(cfg.project, 'the office');
   for (const def of ctx.building.list()) openFloor(def);
 
-  // Clones keep the elevator's progress up to date, and ones the last office left running carry on.
+  // Clones keep the project picker's progress up to date, and ones the last office left running carry on.
   ctx.building.watchClones(ctx.floorsChanged);
   ctx.building.resumeClones((r) => {
     ctx.floorsChanged();
@@ -224,8 +222,8 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
       return ctx.toastAll(`🛗 ${r}`, 'warn');
     }
     if (!openFloor(r)) return;
-    console.log(`  the ${r.name} floor's clone finished (${r.dir})`);
-    ctx.toastAll(`🛗 New floor: ${r.name}, added by ${r.addedBy}`);
+    console.log(`  the ${r.name} project's clone finished (${r.dir})`);
+    ctx.toastAll(`🛗 New project: ${r.name}, added by ${r.addedBy}`);
   });
 
   // Workers still running from the last office are back at their desks before anyone walks in.

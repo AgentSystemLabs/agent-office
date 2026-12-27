@@ -2,13 +2,12 @@ import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { Session } from '../auth.js';
 import type { ClientMsg } from '../../shared/protocol.js';
-import { elevatorSpot } from '../../shared/layout.js';
+import { SPAWN } from '../../shared/layout.js';
 import { lookFromSeed, sanitizeLook } from '../../shared/avatar.js';
-import { ROOF } from '../../shared/rooftop.js';
 import type { Ctx } from '../office/context.js';
 import { newClient } from '../office/client.js';
 import { COLOR_RE, spotFrom, str } from '../office/input.js';
-import { floorView, roofView, screensOf } from '../office/views.js';
+import { allScreensOf, floorView } from '../office/views.js';
 import { dispatch } from './dispatch.js';
 import { features } from './handlers/index.js';
 import { mapNews } from './handlers/settings.js';
@@ -21,16 +20,14 @@ export function onConnection(ctx: Ctx, ws: WebSocket, url: URL, session: Session
   const { cfg, accounts, clients, chat, building, floors, maps, team, upgrader, ledger, webhook, machine, sky, themes, prompts, leaveOnMerge, signins } = ctx;
   const { sendTo, broadcast, floorInfos, floorsChanged, arrivalFloor, meOf, accountsChanged, limitsOf } = ctx;
   const id = randomBytes(5).toString('hex');
-  // Back on the floor they were on before a reload, a restart or closing the tab, else the first floor.
-  const wanted = url.searchParams.get('floor');
-  // Their floor's gone since (taken off the building, or its checkout deleted): up to the roof instead.
-  const gone = !!wanted && wanted !== ROOF && !floors.has(wanted);
-  // Up on the roof, as long as there's a building under it.
-  const onRoof = (wanted === ROOF || gone) && floors.size > 0;
-  const floor = onRoof ? undefined : arrivalFloor(wanted);
-  // Back where they were standing on it too; anywhere else, they arrive by elevator.
-  const back = !gone && wanted !== null && (onRoof || floor?.id === wanted);
-  const spot = (back && spotFrom(url.searchParams)) || { ...elevatorSpot(), y: 0, rotY: 0 };
+  // Back looking at the project they had before a reload, a restart or closing the tab, else the first one.
+  const wanted = url.searchParams.get('project') ?? url.searchParams.get('floor');
+  // Their project's gone since (taken off the office, or its checkout deleted): the first one instead.
+  const gone = !!wanted && !floors.has(wanted);
+  const floor = arrivalFloor(wanted);
+  // Back where they were standing in the room too; anywhere else, they arrive at the door.
+  const back = !gone && wanted !== null && floor?.id === wanted;
+  const spot = (back && spotFrom(url.searchParams)) || { ...SPAWN, y: 0, rotY: 0 };
   const account = session.account;
   // An account's name is its own; on the shared password people pick one.
   const name = account?.name ?? (str(url.searchParams.get('name'), 24).trim() || `Guest ${id.slice(0, 3)}`);
@@ -53,7 +50,7 @@ export function onConnection(ctx: Ctx, ws: WebSocket, url: URL, session: Session
     sharing: false,
     ...(account ? { account: true } : {}),
     ...(url.searchParams.get('lite') === '1' ? { lite: true } : {}),
-    ...(onRoof ? { floor: ROOF } : floor ? { floor: floor.id } : {}),
+    ...(floor ? { project: floor.id } : {}),
   });
   // Maps of your own may have been added or edited since: everyone already in hears first.
   const mapWas = maps.pick();
@@ -83,9 +80,10 @@ export function onConnection(ctx: Ctx, ws: WebSocket, url: URL, session: Session
     map: maps.state(),
     prompts: prompts.state(),
     leaveOnMerge: leaveOnMerge.state(),
-    ...(onRoof ? roofView(ctx) : floorView(ctx, floor)),
+    ...floorView(ctx, floor),
   });
-  screensOf(ctx, client, floor);
+  // Every project's workers are in the one room: whoever comes in sees all their screens.
+  allScreensOf(ctx, client);
   broadcast({ t: 'peer.join', peer: client.peer }, id);
   if (account) accountsChanged(); // now online
   floorsChanged();

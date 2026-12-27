@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALCONY, FLOOR, GOLF_HOLE, GOLF_TEE, ROAD, SLAB, STOREY, STREET_Y, WALL_HEIGHT, WALL_T } from '../../../shared/layout';
+import { BALCONY, FLOOR, GOLF_HOLE, GOLF_TEE, ROAD, SLAB, STREET_Y, WALL_HEIGHT, WALL_T } from '../../../shared/layout';
 import type { Collider, Interactable } from '../../world/types';
 import type { Fixture, StreetSite } from '../../world/office/fixture';
 import { bulb, neighbourBoxes, streetLamp, tree, type NightParts } from '../../world/outside';
@@ -367,7 +367,7 @@ export function fly(shot: Shot, street: number, index: number): Flight {
     if (px > BALCONY.minX && px < BALCONY.maxX && pz > BALCONY.minZ && pz < BALCONY.maxZ) {
       // This floor's balcony, or one further down the building.
       for (let k = 0; k <= index; k++) {
-        const deck = -k * STOREY;
+        const deck = 0;
         if (from > deck - 0.1) return [deck, k ? 'below' : 'deck'];
       }
     }

@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { FloorPalette } from '../../shared/floors';
 import { LOFT, WALL_HEIGHT, WALL_T, FLOOR, type DeskDef } from '../../shared/layout';
 import { OFFICE_PLAN, type BoardKey, type MapPlan, type Spot } from '../../shared/maps';
-import { officeNav, wayHome, wayIn, wayToBalcony, type Bounds, type NavGrid, type Pt } from '../../shared/nav';
+import { officeNav, wayHome, wayIn, type Bounds, type NavGrid, type Pt } from '../../shared/nav';
 import type { DungeonView } from './dungeon';
 import type { AirlockView } from './station/airlock';
 import type { Person } from './character';
@@ -96,10 +96,10 @@ function ceilingOver(x: number, z: number): number {
 }
 
 /**
- * The office as a world. `upstairs` says whether this floor is above the bottom one (no exit door:
- * workers leave by the balcony), and `wing` how many rows its back office is built out (see WING).
+ * The office as a world: one room, one floor. `wing` says how many rows its back office is built
+ * out (see WING).
  */
-export function officeWorld(office: Office, upstairs: () => boolean, wing: () => number, customPlan?: MapPlan): World {
+export function officeWorld(office: Office, wing: () => number, customPlan?: MapPlan): World {
   return {
     plan: customPlan ?? OFFICE_PLAN,
     group: office.group,
@@ -116,7 +116,7 @@ export function officeWorld(office: Office, upstairs: () => boolean, wing: () =>
       return officeNav(wing());
     },
     ways: {
-      home: (seat) => (upstairs() ? { way: wayToBalcony(seat, wing()), chute: true } : { way: wayHome(seat, wing()), chute: false }),
+      home: (seat) => ({ way: wayHome(seat, wing()), chute: false }),
       in: (seat) => wayIn(seat, wing()),
     },
     rain: [
@@ -127,7 +127,7 @@ export function officeWorld(office: Office, upstairs: () => boolean, wing: () =>
     room: { wall: WALL_T, enclosed: false },
     setBeanbags: (out) => office.setBeanbags(out),
     setLook: (p) => office.setLook(p),
-    setProjectName: (name) => office.setProjectName(name),
+    setProjectName: (name) => office.setProjectName?.(name),
     update: (t, dt, people) => office.update(t, dt, people),
   };
 }

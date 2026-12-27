@@ -28,7 +28,7 @@ export function installLamplight(ctx: Ctx, parts: Pick<Parts, 'stage' | 'place'>
     const { sun } = parts.stage;
     const { sky } = ctx;
     // A map of its own (the castle) lights itself (see World.mood), and the roof's out under the sky.
-    const inside = ctx.inOffice() && !ctx.upTop() && parts.place.indoors();
+    const inside = ctx.inOffice() && parts.place.indoors();
     indoorness += ((inside ? 1 : 0) - indoorness) * (1 - Math.exp(-dt * 3));
     if (indoorness > 0.001) {
       from.copy(sun.position).sub(sun.target.position).normalize();

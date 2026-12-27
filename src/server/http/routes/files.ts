@@ -40,7 +40,7 @@ export const fileRoutes = {
       // Pictures on the whiteboard. Their ids are hashes of what's in them, so they never change.
       if (!floor) return send(res, 404, { error: 'No such floor' });
       if (req.method === 'GET') {
-        const f = floor.whiteboard.file(url.searchParams.get('id') ?? '');
+        const f = ctx.room.whiteboard.file(url.searchParams.get('id') ?? '');
         if (!f) return send(res, 404, { error: 'No such picture' });
         return send(res, 200, f, { 'cache-control': 'private, max-age=31536000, immutable' });
       }
@@ -53,7 +53,7 @@ export const fileRoutes = {
         if ((err as Error).message === 'too large') return send(res, 413, { error: 'That picture is too big for the whiteboard' });
         return send(res, 400, { error: 'Bad request' });
       }
-      const error = floor.whiteboard.addFile(body);
+      const error = ctx.room.whiteboard.addFile(body);
       return error ? send(res, 400, { error }) : send(res, 200, { ok: true });
     },
   },

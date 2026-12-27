@@ -60,7 +60,7 @@ export function installVoice(ctx: Ctx, deps: VoiceDeps) {
     for (const [id, s] of voice.remoteScreens()) {
       const peer = store.peers.get(id);
       // A screen shared on another floor is on that floor's TV.
-      if (peer && !store.onMyFloor(peer)) continue;
+
       out.push([peer?.name ?? 'Someone', s]);
     }
     return out;

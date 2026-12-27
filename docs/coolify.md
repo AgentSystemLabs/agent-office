@@ -40,7 +40,7 @@ What `up` does, in about five minutes the first time:
 
 Run `up` again at any time: it reuses the project, the application and the volume, and sets the application's settings back to the above.
 
-The office listens on `127.0.0.1:4600` inside its container, and everyone reaches it through the tunnel. `localhost` counts as a secure origin, so voice and screen sharing work, with no certificates to manage. Your key logs in as `agentoffice`, the user that runs the office (`deploy/coolify.sh ssh` gives you its shell). The office starts with no floors: ride the elevator and pick one of the repositories your GitHub token can see.
+The office listens on `127.0.0.1:4600` inside its container, and everyone reaches it through the tunnel. `localhost` counts as a secure origin, so voice and screen sharing work, with no certificates to manage. Your key logs in as `agentoffice`, the user that runs the office (`deploy/coolify.sh ssh` gives you its shell). The office starts with no projects: ride the Projects panel and pick one of the repositories your GitHub token can see.
 
 **The SSH address.** You and your teammates SSH to the server's IP as Coolify knows it. Coolify knows its own server as `host.docker.internal`, so for that one the script uses your Coolify's address from `--url` instead. If that isn't the address to use (Coolify behind Cloudflare, a DNS name, a server behind NAT), pass `--ssh-host <host>` to `up`. Docker opens published ports past `ufw`, but a firewall in front of the server (Hetzner's, an AWS security group, DigitalOcean's) has to allow TCP on the SSH port. Don't pick a port something else holds: 22 is the server's own SSH, 80, 443 and 8080 are Coolify's proxy, and on Coolify's own server 8000, 6001 and 6002 are Coolify itself.
 

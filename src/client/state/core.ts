@@ -24,7 +24,7 @@ export const presence: Slice = {
       s.invites = m.invites;
       return ['peers', 'chat'];
     },
-    'floor.enter'(s, m) {
+    'project.view'(s, m) {
       s.peers = peersOf(m.peers);
       return ['peers'];
     },
@@ -83,7 +83,7 @@ export const building: Slice = {
   },
 };
 
-/** The floor you're on: its project, its workers and their screens, its issues, pull requests and queue. */
+/** The project whose boards you're looking at: its checkout, issues, pull requests and queue, and the room's workers. */
 export const floor: Slice = {
   enter(s, v) {
     s.floor = v.floor;

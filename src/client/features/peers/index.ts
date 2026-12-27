@@ -1,15 +1,11 @@
 /**
- * Everyone else on your floor, as you see them: where they are and what they're up to, walking,
- * sitting, climbing, driving and smoking, what they said (a bubble over their head), and how loud
- * they are to you.
+ * Everyone else in the room, as you see them: where they are and what they're up to, walking,
+ * sitting and smoking, what they said (a bubble over their head), and how loud they are to you.
  */
 import * as THREE from 'three';
 import { sameLook } from '../../../shared/avatar';
 import { seatOn } from '../../../shared/maps';
 import type { PeerInfo } from '../../../shared/protocol';
-import { DRINK_BY_ID } from '../../../shared/rooftop';
-import { SEAT_HIPS } from '../../../shared/garage';
-import { gripOf, type Grip } from '../climbing/controller';
 import type { Ctx } from '../../core/context';
 import type { CoreState } from '../../core/ctx';
 import { noOutline } from '../../core/outline';
@@ -37,22 +33,20 @@ export interface RemotePeer {
   stepT: number;
   /** How fast they're going (m/s), evened out: at a run, their feet say so. */
   speed: number;
-  /** On the ladder or a pole, going by where they are. */
-  grip: Grip | null;
 }
 
 /** Registers what follows the people in the office (store 'peers' and 'cars'), their ticks, and chat and peer.act. */
-export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff' | 'worlds' | 'cars' | 'walking' | 'talk' | 'hud'>) {
-  const { scene, voice, sound, player, office } = ctx;
-  const { plan, inOffice } = parts.worlds;
+export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff' | 'worlds' | 'walking' | 'talk' | 'hud'>) {
+  const { scene, voice, sound, player } = ctx;
+  const { plan } = parts.worlds;
   const remotes = new Map<string, RemotePeer>();
   const editProfile = () => parts.hud.editProfile();
   const walkTo = (id: string) => parts.walking.walkTo(id);
 
   function syncPeers() {
     for (const [id, peer] of store.peers) {
-      // Only who's on your floor is in the room with you, and not someone on the 2D view: they're not standing anywhere.
-      if (id === store.you || !store.onMyFloor(peer) || peer.lite) continue;
+      // Everyone's in the one room with you: except someone on the 2D view, they're not standing anywhere.
+      if (id === store.you || peer.lite) continue;
       let r = remotes.get(id);
       if (!r) {
         const person = new Person(peer.name, peer.color, peer.look);
@@ -61,7 +55,7 @@ export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff
         person.root.position.set(peer.x, peer.y, peer.z);
         scene.add(person.root);
         noOutline(person.root);
-        r = { person, target: new THREE.Vector3(peer.x, peer.y, peer.z), rotY: peer.rotY, moving: false, label: '', look: { ...peer.look }, stepT: 0, speed: 0, grip: null };
+        r = { person, target: new THREE.Vector3(peer.x, peer.y, peer.z), rotY: peer.rotY, moving: false, label: '', look: { ...peer.look }, stepT: 0, speed: 0 };
         remotes.set(id, r);
       }
       const label = `${peer.name}|${peer.voice ? (peer.muted ? 'm' : 'v') : '-'}|${peer.color}`;
@@ -78,16 +72,14 @@ export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff
       }
       r.person.setSmoking(!!peer.smoking);
       r.person.setGolf(!!peer.golfing);
-      r.person.setThrowing(peer.throwing ?? null);
-      r.person.holdDrink(peer.drink ? (DRINK_BY_ID.get(peer.drink) ?? null) : null);
       r.person.carry(peer.carrying);
       r.person.read(!!peer.reading);
-      r.person.sit(store.carOf(id) ? SEAT_HIPS : peer.seat ? (seatOn(plan(), peer.seat)?.hips ?? null) : null);
-      r.person.setDoing(whereabouts(peer, store.carOf(id), plan()));
+      r.person.sit(peer.seat ? (seatOn(plan(), peer.seat)?.hips ?? null) : null);
+      r.person.setDoing(whereabouts(peer, plan()));
     }
     for (const [id, r] of remotes) {
       const peer = store.peers.get(id);
-      if (!peer || !store.onMyFloor(peer) || peer.lite) {
+      if (!peer || peer.lite) {
         scene.remove(r.person.root);
         remotes.delete(id);
       }
@@ -96,40 +88,27 @@ export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff
     parts.talk.refreshShares();
   }
   store.on('peers', syncPeers);
-  // Into a car or out of one: sitting in it, or back on their feet.
-  store.on('cars', syncPeers);
 
   ctx.ticks.add('others', ({ dt, t, now }) => {
     for (const [id, r] of remotes) {
       const p = store.peers.get(id);
       if (!p) continue;
-      // Sitting, they're wherever their seat puts them; in a car, right in it as it goes.
-      const ride = parts.cars.rideOf(id);
-      const sat = ride ?? (p.seat ? seatOn(plan(), p.seat) : undefined);
+      // Sitting, they're wherever their seat puts them.
+      const sat = p.seat ? seatOn(plan(), p.seat) : undefined;
       const at = sat ?? p;
       r.target.set(at.x, at.y, at.z);
       const pos = r.person.root.position;
       const fromX = pos.x;
       const fromZ = pos.z;
-      if (ride) {
-        pos.copy(r.target);
-        r.person.root.rotation.y = ride.rotY;
-      } else {
-        pos.lerp(r.target, Math.min(1, dt * 12));
-        let diff = at.rotY - r.person.root.rotation.y;
-        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        r.person.root.rotation.y += diff * Math.min(1, dt * 12);
-      }
+      pos.lerp(r.target, Math.min(1, dt * 12));
+      let diff = at.rotY - r.person.root.rotation.y;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      r.person.root.rotation.y += diff * Math.min(1, dt * 12);
       // On their feet if they're standing on something: the floor, a desk, a stair, the loft.
       const ground = groundAt(player.colliders, p.x, p.z, p.y);
       const airborne = !sat && p.y > ground + 0.05;
-      // Or holding on to the ladder or a pole; off a pole onto the mat, the firehouse bell rings.
-      const holding = sat || core.upTop || !inOffice() ? null : gripOf(p, office.stack.poles(), ground);
-      if (r.grip === 'pole' && !holding && Math.abs(p.y) < 0.2) sound.poleLanding(6, { x: pos.x, y: 0.5, z: pos.z });
-      r.grip = holding;
-      r.person.setGrip(holding);
       const walking = !sat && p.moving && !airborne;
-      r.person.update(dt, t, walking || (holding === 'ladder' && p.moving), airborne && !holding && Math.abs(pos.y - r.target.y) > 0.01);
+      r.person.update(dt, t, walking, airborne && Math.abs(pos.y - r.target.y) > 0.01);
       // Their walk cycle takes a step every π/11 seconds, and every π/14 at a run, as yours does.
       if (dt > 0) r.speed += (Math.min(RUN_SPEED * 2, Math.hypot(pos.x - fromX, pos.z - fromZ) / dt) - r.speed) * Math.min(1, dt * 5);
       const running = r.speed > RUN_SPEED;
@@ -157,38 +136,15 @@ export function installPeers(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'puff
       // What people are up to changes as they walk about, not only when they open something.
       for (const [id, r] of remotes) {
         const p = store.peers.get(id);
-        if (p) r.person.setDoing(whereabouts(p, store.carOf(id), plan()));
+        if (p) r.person.setDoing(whereabouts(p, plan()));
       }
       renderPeople(voice, editProfile, walkTo, false);
       updateSpeaking(voice);
-      // People on other floors can't be heard here (their voice connection stays up for when you meet).
-      for (const p of store.peers.values()) if (p.id !== store.you && !store.onMyFloor(p)) voice.setVolume(p.id, 0);
     }
   });
   ctx.messages.on('chat', (msg) => sayBubble(msg.from, msg.text));
   ctx.messages.on('peer.act', (msg) => {
     const r = remotes.get(msg.id);
-    if (msg.drink !== undefined) {
-      // A drink from the rooftop bar in their hand, or put down.
-      const p = store.peers.get(msg.id);
-      if (p) {
-        if (msg.drink) p.drink = msg.drink;
-        else delete p.drink;
-      }
-      if (msg.drink) r?.person.reach();
-      r?.person.holdDrink(msg.drink ? (DRINK_BY_ID.get(msg.drink) ?? null) : null);
-      return;
-    }
-    if (msg.throwing !== undefined) {
-      // Stepped up to the dart board or the axe lane, or back from it.
-      const p = store.peers.get(msg.id);
-      if (p) {
-        if (msg.throwing) p.throwing = msg.throwing;
-        else delete p.throwing;
-      }
-      r?.person.setThrowing(msg.throwing);
-      return;
-    }
     if (msg.golf !== undefined) {
       // A club out at the tee, or back in the bag.
       const p = store.peers.get(msg.id);

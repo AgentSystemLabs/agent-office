@@ -18,9 +18,6 @@ import { birdsong, Fridge, nightCrickets, startRoomTone, startWind } from './amb
 import { ding } from './alerts';
 import { arcade } from '../features/cabinet/sound';
 import { ball, type BallSound } from '../features/basketball/sound';
-import { Dj, hiccup, pour } from '../features/bar/sound';
-import { carDoor, crash, honk, Motors, type Engine } from '../features/cars/sound';
-import { bonk, hatch, poleLanding, rung, slide, twirl } from '../features/climbing/sound';
 import { coffee } from '../features/coffee/sound';
 import { AudioCore, type Hall, type Listener } from './core';
 import type { SoundVolumes } from './core';
@@ -32,17 +29,14 @@ import { Jukebox, type JukeboxPlay } from '../features/jukebox/sound';
 import { needsYou } from '../features/needsyou/sound';
 import type { Pos } from './places';
 import { Footsteps, pageTurn, paper } from './steps';
-import { toss, type TossSound } from '../features/bargames/sound';
 import { fidgeting, Typing } from './typing';
 import { Rain, thunder } from './weather';
 
 export class OfficeSound {
   private readonly a: AudioCore = new AudioCore({ start: (ctx) => this.start(ctx), touched: () => this.music.touched() });
   private readonly music = new Jukebox(this.a, (text) => this.onMusicError?.(text));
-  private readonly dj = new Dj(this.a);
   private readonly typing = new Typing(this.a);
   private readonly feet = new Footsteps(this.a);
-  private readonly motors = new Motors(this.a);
   private readonly fridge = new Fridge(this.a);
   private readonly rain = new Rain(this.a);
   private readonly birds = birdsong(this.a);
@@ -67,7 +61,6 @@ export class OfficeSound {
   /** Audio has just started (see AudioCore.unlock): the jukebox and the DJ join the graph, and the room starts up. */
   private start(ctx: AudioContext) {
     this.music.connect(ctx);
-    this.dj.connect(this.music.musicBus);
     this.a.applyVolume();
     this.music.applyMusicVolume();
     this.music.applyJukebox();
@@ -76,7 +69,6 @@ export class OfficeSound {
     this.fridge.startFridge();
     startWind(this.a);
     this.a.applyOutdoors();
-    this.dj.applyDj();
     const now = ctx.currentTime;
     this.birds.start(now);
     this.crickets.start(now);
@@ -178,13 +170,7 @@ export class OfficeSound {
 
   // ---- The ladder, the fire poles and the dungeon (features/climbing, features/workers) ------------
 
-  rung(soft = false) {
-    rung(this.a, soft);
-  }
 
-  hatch(at: Pos, open: boolean) {
-    hatch(this.a, at, open);
-  }
 
   cellDoor(at: Pos, open: boolean) {
     cellDoor(this.a, at, open);
@@ -198,21 +184,9 @@ export class OfficeSound {
     airlock(this.a, at, what);
   }
 
-  bonk() {
-    bonk(this.a);
-  }
 
-  slide(seconds = 1.6) {
-    slide(this.a, seconds);
-  }
 
-  twirl() {
-    twirl(this.a);
-  }
 
-  poleLanding(speed: number, at?: Pos) {
-    poleLanding(this.a, speed, at);
-  }
 
   // ---- Games (features/golf, bargames, basketball and cabinet) -------------------------------------
 
@@ -220,9 +194,6 @@ export class OfficeSound {
     golf(this.a, kind, at, speed);
   }
 
-  toss(kind: TossSound, at: Pos) {
-    toss(this.a, kind, at);
-  }
 
   ball(kind: BallSound, at: Pos, speed: number) {
     ball(this.a, kind, at, speed);
@@ -234,21 +205,9 @@ export class OfficeSound {
 
   // ---- The cars in the garage (features/cars) -----------------------------------------------------
 
-  setEngines(running: Engine[]) {
-    this.motors.setEngines(running);
-  }
 
-  honk(at: Pos, high: boolean) {
-    honk(this.a, at, high);
-  }
 
-  carDoor(at: Pos) {
-    carDoor(this.a, at);
-  }
 
-  crash(at: Pos, speed: number) {
-    crash(this.a, at, speed);
-  }
 
   // ---- The kitchen, the dog, the weather, the gong, the dings --------------------------------------
 
@@ -286,21 +245,9 @@ export class OfficeSound {
   // ---- The rooftop bar (features/bar) -------------------------------------------------------------
 
   /** The DJ's set on the roof, `clock` saying how far into it it is (see djTime); null stops it. */
-  setDj(clock: (() => number) | null) {
-    this.dj.setDj(clock);
-  }
 
-  horn() {
-    this.dj.horn();
-  }
 
-  pour(at: Pos) {
-    pour(this.a, at);
-  }
 
-  hiccup() {
-    hiccup(this.a);
-  }
 
   // ---- The jukebox (features/jukebox) -------------------------------------------------------------
 

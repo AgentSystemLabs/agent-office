@@ -2,20 +2,16 @@ import * as THREE from 'three';
 import { HAIR_COLORS, HAIR_STYLES, SKIN_TONES, type Look } from '../../../shared/avatar';
 import { EMOTE_BY_ID, type EmoteId } from '../../../shared/emotes';
 import type { CarriedIssue, Theme } from '../../../shared/protocol';
-import type { BarGame } from '../../../shared/bargames';
-import type { Drink } from '../../../shared/rooftop';
 import { HIPS, type PersonRig } from './rig';
-import { axeModel, dartModel } from '../../features/bargames/world';
 import { OpenBook } from '../../features/bookshelf/book';
 import { HeldCard } from '../../features/carrying/card';
 import { UNDEAD_SKIN } from '../costumes';
 import { HolidayOutfit } from './person-outfit';
 import { disposeSprite, mesh, textSprite, toon, toonUnique } from '../toon';
 import { EXHALE_AT, REACH_TIME, SMOKE_CYCLE, dragCurve, reachCurve } from './curves';
-import { cigarette, coffeeMug, drinkGlass, putDownGlass } from './props';
+import { cigarette, coffeeMug } from './props';
 import { styleHair } from './person-hair';
 import { clubSwing, strike, swingStep, type Golf } from './person-golf';
-import { propPosition, throwStep, type Oche } from './person-throw';
 import { poseEmote, type Emoting } from './person-emote';
 
 export type Pose = 'stand' | 'walk' | 'sit' | 'type';
@@ -105,13 +101,7 @@ export class Person {
    * `autoT` is a whole swing playing by itself (golfSwing), taken back to `power`.
    */
   private golf: Golf | null = null;
-  /**
-   * At the dart board's oche or the axe lane's line (see setThrowing): the dart or axe in hand, how
-   * far it's been drawn back (`back`, easing to `want`), a throw under way (`throwT` seconds in, from
-   * `top`) or taking it back all by itself first (`autoT`), and how long until the next is in hand.
-   */
-  private oche: Oche | null = null;
-  /** Dressed up for a holiday (see setCostume), and what they've got on for it. */
+    /** Dressed up for a holiday (see setCostume), and what they've got on for it. */
   private costume: Theme | null = null;
   private outfit?: HolidayOutfit;
   /** A hand on someone's shoulder, marching them along (see holdOn). */
@@ -344,25 +334,9 @@ export class Person {
   /** A mug of coffee in the left hand, or not. */
   holdMug(on: boolean) {
     this.wantsMug = on;
-    this.cup.visible = !this.glass;
-    this.mug.visible = (on || !!this.glass) && !this.card.held && !this.book && !this.ball && this.oche?.game !== 'axe';
+    this.mug.visible = on && !this.card.held && !this.book && !this.ball;
   }
 
-  /** A drink from the rooftop bar in the left hand (in place of a mug), or none (null). */
-  holdDrink(d: Drink | null) {
-    if ((d?.id ?? null) === (this.glass?.id ?? null)) return;
-    if (this.glass) {
-      putDownGlass(this.glass.group);
-      this.glass = null;
-    }
-    if (d) {
-      const group = drinkGlass(d, 1.4);
-      group.position.set(0.02, -0.08, 0.1);
-      this.mug.add(group);
-      this.glass = { id: d.id, group };
-    }
-    this.holdMug(this.wantsMug);
-  }
 
   /** Carries an issue card in both hands, or puts it down (null). The mug waits while the hands are full. */
   carry(card: CarriedIssue | null | undefined) {
@@ -480,13 +454,6 @@ export class Person {
     this.pose = hips === null ? 'stand' : 'sit';
   }
 
-  /**
-   * On the ladder (hand over hand, as they climb) or a fire pole (hanging on with both arms up, legs
-   * wrapped round it: it's on their left, the +x side), or neither.
-   */
-  setGrip(grip: 'ladder' | 'pole' | null) {
-    this.grip = grip;
-  }
 
   /** At the golf tee with a club in both hands, over the ball (the ball in front of their feet, the hole off to their left), or not. */
   setGolf(on: boolean) {
@@ -530,59 +497,6 @@ export class Person {
   /** The golf swing, over whatever the arms and legs were doing (see swingStep). */
   private golfStep(dt: number) {
     swingStep(this.rig, this.golf!, dt);
-  }
-
-  /** At the oche with a dart in the right hand, or the axe lane's line with an axe in both, or neither (null). */
-  setThrowing(game: BarGame | null) {
-    if (game === (this.oche?.game ?? null)) return;
-    if (this.oche) {
-      this.oche.prop.removeFromParent();
-      this.oche.prop.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-      this.oche = null;
-      for (const limb of [this.armL, this.armR]) limb.rotation.set(0, 0, 0);
-    }
-    if (game) {
-      const prop = game === 'darts' ? dartModel(this.shirt.color.getStyle()) : axeModel();
-      this.body.add(prop);
-      this.oche = { game, prop, back: 0, want: 0, top: 0, throwT: -1, autoT: -1, reload: 0, release: null };
-    }
-    this.holdMug(this.wantsMug);
-  }
-
-  /** Drawing the dart or axe back, `k` of the way (0 aiming, 1 as far as it goes). */
-  tossBack(k: number) {
-    const o = this.oche;
-    if (o && o.throwT < 0 && o.autoT < 0) o.want = THREE.MathUtils.clamp(k, 0, 1);
-  }
-
-  /** Throws from wherever it's drawn back to. `release` is told where it left the hand (and how an axe was turned, see AXE), as it does. */
-  toss(release: (from: THREE.Vector3, turn: number) => void) {
-    const o = this.oche;
-    if (!o) return;
-    o.release = release;
-    o.top = o.back;
-    o.throwT = 0;
-    o.autoT = -1;
-  }
-
-  /** A whole throw on its own, drawing back first (someone else's). */
-  tossAuto(release: (from: THREE.Vector3, turn: number) => void) {
-    const o = this.oche;
-    if (!o) return release(this.root.localToWorld(new THREE.Vector3(0, 1.4, 0.3)), 0);
-    // One still on its way out of the hand goes first.
-    o.release?.(this.propWorld(new THREE.Vector3()), o.prop.rotation.x);
-    o.release = release;
-    o.throwT = -1;
-    o.autoT = 0;
-  }
-
-  private propWorld(out: THREE.Vector3): THREE.Vector3 {
-    return propPosition(this.rig, this.oche!, out);
-  }
-
-  /** The throwing arm (or arms), and the dart or axe in hand, over whatever they were doing (see throwStep). */
-  private ocheStep(dt: number) {
-    throwStep(this.rig, this.oche!, dt);
   }
 
   /** `pace` speeds up the walk cycle for someone walking faster than usual. */
@@ -689,6 +603,5 @@ export class Person {
     this.body.rotation.y = this.body.rotation.z = 0;
     if (this.emoting) this.emoteStep(dt, moving || airborne ? 0 : 1 - sit);
     if (this.golf && !sit && !airborne) this.golfStep(dt);
-    if (this.oche && !sit) this.ocheStep(dt);
   }
 }

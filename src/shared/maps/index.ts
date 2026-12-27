@@ -1,4 +1,4 @@
-import { BEANBAGS, BOARDS, DESKS, ELEVATOR, ELEVATOR_CAR, EXIT_DOOR, FLOOR, MEETING_SEATS, SEATING, STATIONS, STATION_AGENT, WALL_HEIGHT, WING_DESKS, seatHere, seatPlace, type DeskDef, type SeatDef, type SeatPlace, type StationKind } from '../layout.js';
+import { BEANBAGS, BOARDS, DESKS, EXIT_DOOR, FLOOR, MEETING_SEATS, SEATING, STATIONS, STATION_AGENT, WALL_HEIGHT, WING_DESKS, seatHere, seatPlace, type DeskDef, type SeatDef, type SeatPlace, type StationKind } from '../layout.js';
 import type { Circle, Rect } from '../nav.js';
 import { planAirlock, wallOpenings } from './airlock.js';
 import { CASTLE } from './castle.js';
@@ -68,11 +68,11 @@ function officePlan(): MapPlan {
     id: OFFICE_MAP,
     name: 'Office',
     icon: '🏢',
-    description: 'The office: desks, a lounge, the boss’s loft upstairs, a floor for every project, and a bar on the roof.',
+    description: 'The office: desks, a lounge and the boss’s loft upstairs, where every project’s workers sit together.',
     style: 'office',
     bounds: { ...FLOOR },
     height: WALL_HEIGHT,
-    spawn: { x: ELEVATOR.x, y: 0, z: (ELEVATOR_CAR.minZ + ELEVATOR_CAR.maxZ) / 2, rotY: 0 },
+    spawn: { x: 4, y: 0, z: 7, rotY: Math.PI },
     desks: MAP_DESKS,
     overflow: BEANBAGS,
     stations: STATIONS,
@@ -507,8 +507,8 @@ export function seatOn(plan: MapPlan, key: string): SeatPlace | undefined {
   return seat && i < seat.places.length ? seatPlace(seat, i) : undefined;
 }
 
-/** The place `key` names on `plan`, if it's somewhere you can sit from where you are (see seatHere): up on the roof, or down on a floor. */
-export function seatHereOn(plan: MapPlan, key: string, onRoof: boolean): SeatPlace | undefined {
-  if (plan.style === 'office' || onRoof) return seatHere(key, onRoof);
+/** The place `key` names on `plan`, if it's somewhere you can sit (see seatHere). */
+export function seatHereOn(plan: MapPlan, key: string): SeatPlace | undefined {
+  if (plan.style === 'office') return seatHere(key);
   return seatOn(plan, key);
 }

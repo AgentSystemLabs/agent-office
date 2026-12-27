@@ -1,11 +1,9 @@
-// People in the office: walking about, reaching for things, sitting, carrying issue cards, emotes,
+// People in the room: walking about, reaching for things, sitting, carrying issue cards, emotes,
 // their name and look, what they have open, voice and screen sharing, and chat.
 import type { ChatLine, PresenceClientMsg } from '../../../shared/protocol.js';
 import { seatHereOn } from '../../../shared/maps/index.js';
 import { sanitizeLook } from '../../../shared/avatar.js';
 import { isEmote } from '../../../shared/emotes.js';
-import { ROOF, isDrink } from '../../../shared/rooftop.js';
-import { isBarGame } from '../../../shared/bargames.js';
 import { throttle } from '../../office/client.js';
 import { COLOR_RE, issueNumber, num, str } from '../../office/input.js';
 import type { HandlerMap } from './types.js';
@@ -21,15 +19,6 @@ export const presenceHandlers = {
     ctx.toNeighbors(c, { t: 'peer.move', id: c.id, x: p.x, y: p.y, z: p.z, rotY: p.rotY, moving: p.moving }, true);
   },
   act(ctx, c, msg) {
-    if (msg.drink !== undefined) {
-      // A drink from the rooftop bar, which stays up there.
-      const drink = isDrink(msg.drink) && c.peer.floor === ROOF ? msg.drink : undefined;
-      if (drink === c.peer.drink) return;
-      if (drink) c.peer.drink = drink;
-      else delete c.peer.drink;
-      ctx.broadcast({ t: 'peer.act', id: c.id, drink: drink ?? null }, c.id, true);
-      return;
-    }
     if (typeof msg.smoke === 'boolean') {
       if (msg.smoke === !!c.peer.smoking) return;
       c.peer.smoking = msg.smoke;
@@ -37,21 +26,11 @@ export const presenceHandlers = {
       return;
     }
     if (typeof msg.golf === 'boolean') {
-      // The tee's on an office floor's balcony; there's none up on the roof.
-      const golf = msg.golf && c.peer.floor !== ROOF;
-      if (golf === !!c.peer.golfing) return;
-      if (golf) c.peer.golfing = true;
+      // The tee's out on the balcony, which every project's workers share.
+      if (msg.golf === !!c.peer.golfing) return;
+      if (msg.golf) c.peer.golfing = true;
       else delete c.peer.golfing;
-      ctx.broadcast({ t: 'peer.act', id: c.id, golf }, c.id, true);
-      return;
-    }
-    if (msg.throwing !== undefined) {
-      // The dart board and the axe lane are up on the roof.
-      const game = isBarGame(msg.throwing) && c.peer.floor === ROOF ? msg.throwing : undefined;
-      if (game === c.peer.throwing) return;
-      if (game) c.peer.throwing = game;
-      else delete c.peer.throwing;
-      ctx.broadcast({ t: 'peer.act', id: c.id, throwing: game ?? null }, c.id, true);
+      ctx.broadcast({ t: 'peer.act', id: c.id, golf: msg.golf }, c.id, true);
       return;
     }
     if (!throttle(c, 'act', 100)) return;
@@ -62,14 +41,13 @@ export const presenceHandlers = {
   },
   sit(ctx, c, msg) {
     // Everyone sees them sit down (or get up), and anyone who comes in later finds them sitting.
-    // Only on a seat where they are: the roof's up on the roof, the office's on a floor.
     const key = str(msg.seat, 40);
-    const seat = seatHereOn(ctx.maps.plan(), key, c.peer.floor === ROOF) ? key : undefined;
+    const seat = seatHereOn(ctx.maps.plan(), key) ? key : undefined;
     if (seat === c.peer.seat) return;
-    // Somebody on the floor got there first (two people arriving at an empty throne at once).
+    // Somebody in the room got there first (two people arriving at an empty throne at once).
     // (Not yourself, on a connection that hasn't timed out yet after a reconnect.)
     const same = (o: typeof c) => o.peer.name === c.peer.name || (!!o.accountId && o.accountId === c.accountId);
-    const there = seat && [...ctx.clients.values()].find((o) => o !== c && !same(o) && o.peer.seat === seat && o.peer.floor === c.peer.floor);
+    const there = seat && [...ctx.clients.values()].find((o) => o !== c && !same(o) && o.peer.seat === seat);
     if (there) {
       ctx.sendTo(c, { t: 'sit.refused', seat: key, by: there.peer.name });
       return;
@@ -79,7 +57,7 @@ export const presenceHandlers = {
     ctx.broadcast({ t: 'peer.update', peer: c.peer }, c.id);
   },
   carry(ctx, c, msg) {
-    // Everyone on the floor sees the issue card in their hands, and whoever comes in later too.
+    // Everyone in the room sees the issue card in their hands, and whoever comes in later too.
     const issue = issueNumber(msg.issue);
     if (issue === c.peer.carrying?.issue) return;
     if (issue !== undefined) c.peer.carrying = { issue, title: str(msg.title, 200) };

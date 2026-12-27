@@ -8,11 +8,10 @@ import { store } from '../state';
 import { $, toast } from '../ui/dom';
 import type { Ctx } from './context';
 import type { CoreState } from './ctx';
-import { builtFloors } from './floors';
 import type { Parts } from './parts';
 import { streetOf } from './worlds';
 
-export type MapsParts = Pick<Parts, 'stage' | 'worlds' | 'place' | 'travel' | 'arrival' | 'views' | 'walking' | 'peers' | 'telescope' | 'smoking' | 'hoops' | 'arcade' | 'cabinet' | 'dog' | 'jukebox' | 'boards'>;
+export type MapsParts = Pick<Parts, 'stage' | 'worlds' | 'place' | 'arrival' | 'views' | 'walking' | 'peers' | 'telescope' | 'smoking' | 'hoops' | 'arcade' | 'cabinet' | 'dog' | 'jukebox' | 'boards'>;
 
 /** Registers the floor's paint (store 'floors'), the map (store 'map') and the floors' waiting count (the 'floors' message). */
 export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
@@ -20,13 +19,12 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
   const { holiday } = parts.stage;
   const { inOffice, plan } = parts.worlds;
 
-  /** Which of the floor palettes the walls are painted in now. */
-  let painted = -1;
+  /** The office's own paint: one room, one look. */
+  let painted = '';
   function paintFloor() {
-    const p = store.currentFloor()?.palette ?? 0;
-    if (p === painted) return;
-    painted = p;
-    ctx.world().setLook(floorPalette(p));
+    if (painted === 'office') return;
+    painted = 'office';
+    ctx.world().setLook(floorPalette(0));
   }
   // A brand-new floor can arrive before the elevator's list says what color it is.
   store.on('floors', paintFloor);
@@ -38,7 +36,7 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
    * one's put up, every worker sits down in its seat there, and you come in where it has you arrive.
    */
   function applyMap() {
-    const { worlds, views, boards, travel } = parts;
+    const { worlds, views, boards } = parts;
     const currentPlan = store.plan();
     const planStamp = `${currentPlan.id}:${JSON.stringify(currentPlan.config?.props ?? [])}:${JSON.stringify(currentPlan.config?.openings ?? [])}:${JSON.stringify(currentPlan.config?.closedWindows ?? [])}:${JSON.stringify(currentPlan.config?.machineMonitor ?? {})}:${JSON.stringify(currentPlan.config?.hiddenBoards ?? [])}`;
     if (worlds.world().plan.id === currentPlan.id && lastAppliedPlanId === planStamp) return;
@@ -71,21 +69,21 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
     worlds.world().group.visible = false;
     worlds.enter(next);
     const world = worlds.world();
-    world.group.visible = !core.upTop;
-    if (!core.upTop) player.colliders = world.colliders;
+    world.group.visible = true;
+    player.colliders = world.colliders;
     player.room = { ...plan().bounds, ...world.room, indoorAreas: plan().config?.indoorAreas };
-    if (!core.upTop && !inOffice()) player.street = streetOf(world);
+    if (!inOffice()) player.street = streetOf(world);
     sky.setIndoors(world.room.enclosed);
     // What you hear: the office's fridge, or the hall's own windows and gong.
     sound.setHall(world.acoustics ? { bounds: plan().bounds, ...world.acoustics } : null);
     sound.setIndoorAreas(plan().config?.indoorAreas ?? []);
     sky.setIndoorAreas(plan().config?.indoorAreas ?? []);
     // The office's own: the holiday decorations round it and the street, the dog, the jukebox.
-    holiday.group.visible = inOffice() && !core.upTop;
+    holiday.group.visible = inOffice();
     parts.dog.root.visible = inOffice() && !!store.dog;
     parts.jukebox.playJukebox();
     boards.dressBoards(world);
-    painted = -1;
+    painted = '';
     paintFloor();
     parts.arrival.renderProject();
     views.dressUp();
@@ -97,31 +95,16 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
     boards.renderPullsBoard();
     boards.renderServicesBoard();
     boards.renderQueueBoard();
-    if (store.floor && !core.upTop && !core.trip) {
-      parts.place.placeInCar();
-      // Back in the office, in its elevator: the doors open onto it.
-      travel.lift()?.setOpen(true);
-    } else if (core.trip) travel.pending.placeOnArrival = true;
     views.heraldHires.clear();
-    offTheRoof();
     ctx.hint.invalidate();
     ctx.hud.refresh();
   }
   store.on('map', applyMap);
 
-  /** Down off the roof, on a map with no roof to be up on (it changed while you were up there). */
-  function offTheRoof() {
-    if (!core.upTop || inOffice() || core.trip) return;
-    const f = builtFloors()[0];
-    if (!f) return;
-    parts.travel.leaveRoofFor(f.id);
-    toast(`The building's ${plan().icon} ${plan().name} now, with no rooftop bar: down you go`);
-  }
-
   ctx.messages.on('floors', () => noticeWaiting());
-  /** Workers waiting on someone, per floor, the last time the elevator said so. */
+  /** Workers waiting on someone, per project, the last time the office said so. */
   const waitingOn = new Map<string, number>();
-  /** Someone's waiting on another floor: say so, since you can't see or hear it from here. */
+  /** A worker in a project you're not looking at is waiting on someone: say so, since its board isn't on screen. */
   function noticeWaiting() {
     let elsewhere = 0;
     for (const f of store.floors) {
@@ -130,18 +113,18 @@ export function installMaps(ctx: Ctx, core: CoreState, parts: MapsParts) {
       if (f.id === store.floor) continue;
       elsewhere += f.waiting;
       if (before !== undefined && f.waiting > before) {
-        toast(`🙋 A worker on the ${f.name} floor is waiting on someone — take the elevator up`, 'warn');
+        toast(`🙋 A worker on ${f.name} is waiting on someone — pick the project to see it`, 'warn');
         sound.ding('needs_input');
       }
     }
     const badge = $('floors-waiting');
     badge.textContent = elsewhere ? String(elsewhere) : '';
     badge.classList.toggle('hidden', !elsewhere);
-    $('project').title = elsewhere ? `${elsewhere} worker${elsewhere === 1 ? '' : 's'} on other floors waiting on someone — click to go there` : 'Floors: go to another project';
+    $('project').title = elsewhere ? `${elsewhere} worker${elsewhere === 1 ? '' : 's'} on other projects waiting on someone — click to pick one` : 'Projects: pick another one';
   }
 
   // Initial apply of current plan so custom map overrides take effect immediately
   setTimeout(applyMap, 0);
 
-  return { paintFloor, applyMap, offTheRoof, noticeWaiting };
+  return { paintFloor, applyMap, noticeWaiting };
 }

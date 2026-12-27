@@ -32,7 +32,7 @@ into, signing the GitHub CLI in, and picking repositories to clone as floors. Gi
 --projects or --project it does just that and asks nothing, for scripts.
 
 A new office runs this by itself the first time it starts in a terminal. Run it
-while the office is stopped; while it runs, use its elevator and ⚙️ Settings.
+while the office is stopped; while it runs, use its Projects panel and ⚙️ Settings.
 
 Options:
       --home <dir>        The office to set up (default ~/agent-office, env AGENT_OFFICE_HOME)
@@ -54,7 +54,7 @@ export function interactive(): boolean {
 
 /**
  * The office starting in a terminal with no floors yet: walk through the workspace folder, GitHub
- * sign-in and the first projects before it opens. Enter skips any of it; the elevator does the same.
+ * sign-in and the first projects before it opens. Enter skips any of it; the Projects panel does the same.
  */
 export async function welcome(cfg: Config): Promise<void> {
   const building = new Building(cfg.dataDir, cfg.projectsDir, { terminal: true });
@@ -64,12 +64,12 @@ export async function welcome(cfg: Config): Promise<void> {
   console.log(`
   👋 Welcome to Agent Office!
 
-  Every project is a floor of the building, and this one doesn't have any yet.
-  Let's add your first: pick one of your GitHub repositories and the office
-  clones it. Press Enter to skip any question and do it from the office's
-  elevator instead.`);
+  The office doesn't have any projects yet, and every project's workers sit
+  together in its one room. Let's add your first: pick one of your GitHub
+  repositories and the office clones it. Press Enter to skip any question and
+  do it from the office's Projects panel instead.`);
   await walkthrough(building, cfg.dataDir, !folderGiven && !building.projectsDirState().custom);
-  console.log(building.list().length ? '\n  All set. Opening the office…' : '\n  Opening the office: its elevator asks for your first project.');
+  console.log(building.list().length ? '\n  All set. Opening the office…' : '\n  Opening the office: the Projects panel asks for your first project.');
 }
 
 /** `agent-office setup …`: returns the exit code. */
@@ -111,7 +111,7 @@ export async function setupCommand(argv: string[]): Promise<number> {
   const dataDir = path.join(dir, '.agent-office');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   if (await officeRunning(dataDir)) {
-    console.error(`agent-office setup: the office in ${tildify(dir)} is running. Add projects from its elevator, and pick the workspace folder in ⚙️ Settings.`);
+    console.error(`agent-office setup: the office in ${tildify(dir)} is running. Add projects from its Projects panel, and pick the workspace folder in ⚙️ Settings.`);
     return 1;
   }
   const building = new Building(dataDir, inProject ? path.join(os.homedir(), 'agent-office') : dir, { terminal: true });
@@ -137,8 +137,8 @@ export async function setupCommand(argv: string[]): Promise<number> {
   const floors = building.list();
   console.log(
     floors.length
-      ? `\n  🏢 The office in ${tildify(dir)} has ${floors.length} floor${floors.length === 1 ? '' : 's'}: ${floors.map((f) => f.name).join(', ')}.`
-      : `\n  🏢 The office in ${tildify(dir)} has no floors yet: every project is a floor of the building.`,
+      ? `\n  🏢 The office in ${tildify(dir)} has ${floors.length} project${floors.length === 1 ? '' : 's'}: ${floors.map((f) => f.name).join(', ')}.`
+      : `\n  🏢 The office in ${tildify(dir)} has no projects yet.`,
   );
   await walkthrough(building, dataDir, true);
   return 0;
@@ -149,7 +149,7 @@ async function walkthrough(building: Building, dataDir: string, askFolder: boole
   if (askFolder) await pickFolder(building);
   const login = await githubLogin(dataDir);
   if (!login) {
-    console.log('\n  Add projects from the elevator in the office once gh is ready (or run `agent-office setup` again).');
+    console.log('\n  Add projects from the Projects panel in the office once gh is ready (or run `agent-office setup` again).');
     return;
   }
   await pickProjects(building, login);

@@ -79,6 +79,7 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
         model: savedModel(provider, s.model),
         effort: savedEffort(provider, s.effort),
         deskId: s.deskId,
+        ...(s.project ? { project: s.project } : {}),
         name: s.name ?? 'Worker',
         color: s.color ?? COLORS[0],
         status: 'offline',

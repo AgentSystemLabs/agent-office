@@ -55,7 +55,7 @@ export function installGolf(ctx: Ctx, deps: GolfDeps) {
   let teeEmptyUntil = 0;
   /** A shot off the tee on this floor, by you or someone else: where it goes is worked out the same way everywhere. */
   function shotHere(shot: Shot): Flight {
-    return fly(shot, ctx.player.street, ctx.office.stack.state.index);
+    return fly(shot, ctx.player.street, 0);
   }
   const golf = new Golfer(ctx.player, ctx.me, ctx.camera, {
     holding: (on) => ctx.net.send({ t: 'act', golf: on }),
@@ -89,7 +89,7 @@ export function installGolf(ctx: Ctx, deps: GolfDeps) {
   });
   ctx.ticks.add('play', ({ dt }) => {
     // Pulled away from the tee (sat down, off up the ladder, into the elevator): the club goes back.
-    if (golf.active && (ctx.trip() || ctx.activities.running('hanger') || ctx.activities.running('climber') || ctx.player.seat || ctx.upTop())) golf.stop();
+    if (golf.active && (ctx.activities.running('hanger') || ctx.player.seat)) golf.stop();
     golf.update(dt);
   });
   // The balls in the air (none up on the roof, where the darts are), and the next one on the tee.
@@ -126,13 +126,13 @@ export function installGolf(ctx: Ctx, deps: GolfDeps) {
 
   /** Who's at the tee on this floor already, if anyone. */
   function teeTaken(): string | null {
-    for (const p of store.peers.values()) if (p.id !== store.you && p.golfing && store.onMyFloor(p)) return p.name;
+    for (const p of store.peers.values()) if (p.id !== store.you && p.golfing) return p.name;
     return null;
   }
 
   /** E at the tee: take a club out and step up to the ball. */
   function teeOff() {
-    if (golf.active || ctx.trip() || ctx.activities.running('climber')) return;
+    if (golf.active) return;
     const other = teeTaken();
     if (other) return toast(`🏌️ ${other} is on the tee — wait your turn`, 'warn');
     const carrying = ctx.carrying();
@@ -159,11 +159,11 @@ export function installGolf(ctx: Ctx, deps: GolfDeps) {
   /** Someone else on the floor hit one: their swing, then their ball, off the same tee. */
   function theirShot(id: string, shot: Shot) {
     const p = store.peers.get(id);
-    if (!p || !store.onMyFloor(p) || ctx.upTop()) return;
+    if (!p) return;
     deps.personOf(id)?.golfSwing(shot.power);
     const floor = store.floor;
     setTimeout(() => {
-      if (store.floor !== floor || ctx.upTop()) return;
+      if (store.floor !== floor) return;
       balls.launch(shotHere(shot), p.name, false);
       teeEmptyUntil = performance.now() + 1800;
       ctx.sound.golf('hit', TEE_BALL);

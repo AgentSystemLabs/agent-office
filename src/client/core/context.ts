@@ -6,7 +6,6 @@
 import type * as THREE from 'three';
 import type { MapPlan } from '../../shared/maps';
 import type { CarriedIssue, GhIssue, ServerMsg } from '../../shared/protocol';
-import type { Grip } from '../features/climbing/controller';
 import type { DeskKey } from '../interaction';
 import type { Net } from '../net';
 import type { PlayerController } from '../player';
@@ -34,30 +33,15 @@ export interface Hint {
  * Why whatever you're in the middle of is being stopped (see Activities.stopAll); each activity decides
  * which of these stop it.
  *
- * - start: you're starting something else at a thing you used (the tee, the dart board, the ladder, a pole, a car)
- * - taken: the office put you on another floor (yours was taken off the building)
- * - trip: you're off to another floor (the elevator, the floor list)
+ * - start: you're starting something else at a thing you used (the tee, the gong)
+ * - taken: the office showed you another project's boards (yours was taken off the office)
  * - map: the building changed maps
  * - walk: you're walking over to someone
  * - errand: you're walking over to something to use it (Shift+Enter in the palette)
  * - desk: you're put in front of a desk (the PR board's "Go to desk", N), or placed anywhere else
  *   (only the car hears that: see placeAt in core/place.ts)
  */
-export type StopWhy = 'start' | 'taken' | 'trip' | 'map' | 'walk' | 'errand' | 'desk';
-
-/** How you're going to another floor: by elevator, straight there from the floor list, or by the ladder or a pole. */
-export type TripKind = 'elevator' | 'switch' | Grip;
-
-/**
- * A trip under way: the lights are down (and by elevator the doors are shut) until the next floor
- * arrives. `garage` is down to the garage under it.
- */
-export interface Trip {
-  floor: string;
-  how: TripKind;
-  timer: number;
-  garage?: boolean;
-}
+export type StopWhy = 'start' | 'taken' | 'map' | 'walk' | 'errand' | 'desk';
 
 /** The types the office's things-you-can-use are about (see Interactions). */
 export interface OfficeInteraction {
@@ -98,10 +82,6 @@ export interface Ctx {
   plan(): MapPlan;
   /** Whether the building's on the office's own map. */
   inOffice(): boolean;
-  /** Up on the roof, rather than on a floor of the office. */
-  upTop(): boolean;
-  /** The trip to another floor under way, if any. */
-  trip(): Trip | null;
 
   /** The issue card in your hands, if any. */
   carrying(): CarriedIssue | null;
@@ -130,7 +110,7 @@ export interface Ctx {
   readonly activities: Activities<StopWhy, KeyboardEvent, HTMLElement>;
   readonly interactions: Interactions<OfficeInteraction>;
   /** What what you're doing makes of you and your view each frame (see ViewEffect). */
-  readonly view: View<Grip>;
+  readonly view: View<string>;
   /**
    * What else there is to use on the office's own map, and to aim at: the pictures on the walls, the
    * dog, the ball (see usable and aimedAt in input/pointer.ts).

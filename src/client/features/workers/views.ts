@@ -54,7 +54,7 @@ const HOLD_LEAVE = 5;
 /** How long a worker sent out from the herald has to turn up before its seat's forgotten. */
 const HERALD_WAIT = 30_000;
 
-export type WorkerViewsParts = Pick<Parts, 'stage' | 'worlds' | 'travel' | 'rooftop' | 'cabinet' | 'notifier' | 'waiting' | 'dog' | 'peers'>;
+export type WorkerViewsParts = Pick<Parts, 'stage' | 'worlds' | 'seating' | 'cabinet' | 'notifier' | 'waiting' | 'dog' | 'peers'>;
 
 /**
  * Registers what follows the workers, the jail, the floor plan, the meeting, the pull requests and
@@ -123,6 +123,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         departures.vacate(w.deskId);
         sendoffs.vacate(w.deskId);
         const model = new Worker(w.name, w.color);
+        // Which project it works in: every project's workers sit together in the one room.
+        if (w.project && w.project !== store.project?.name) model.setName(`🗂️ ${w.project} · ${w.name}`);
         model.setCostume(store.theme.active);
         model.setOutfit(plan().agents.outfit === 'peasant' ? 'peasant' : null);
         model.setAge(ageOf(w));
@@ -308,11 +310,9 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     }
     for (const a of parts.worlds.idleAgents()) if (a.view.vacancy.visible) a.model.update(dt, t);
     departures.update(dt, t);
-    if (!core.upTop) {
-      sendoffs.update(dt, t);
-      jail.update(dt, t, camera.position);
-      adrift.update(dt, t, camera.position);
-    }
+    sendoffs.update(dt, t);
+    jail.update(dt, t, camera.position);
+    adrift.update(dt, t, camera.position);
     arrivals.update(dt);
     parts.worlds.court()?.update(dt);
   });
@@ -339,13 +339,10 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
     office.signs.set(fp.labels, (d) => deskBuilt(d, level));
     player.wing = sound.wing = level;
     sky.setWing(level);
-    parts.travel.syncStack();
-    parts.rooftop.syncRoof();
     arrangeSeats();
     if (was.floor === store.floor && was.map === shownPlan.map && level > was.wing) {
       const at = { x: (WING.minX + WING.maxX) / 2, y: 1.2, z: wingRowZ(level) };
       confetti.burst(at.x, 2.4, at.z, 140, 0.8);
-      sound.toss('thunk', at);
     }
   }
   store.on('floorPlan', syncPlan);

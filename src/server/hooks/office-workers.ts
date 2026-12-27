@@ -9,6 +9,9 @@ import type { Ctx } from '../office/context.js';
 import { str } from '../office/input.js';
 import { readBody, send } from '../http/util.js';
 
+/** Whether any project's worker is at `id` in the room. */
+const roomDeskOccupied = (ctx: Ctx, id: string): boolean => [...ctx.floors.values()].some((f) => f.workers.deskOccupied(id));
+
 /**
  * Pull request `n` on a floor, for a worker to have as its own: one that's open, or merged and still
  * on the floor's list. A string says why it can't be.
@@ -53,7 +56,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
   const action = url.pathname.slice('/office/workers'.length);
   if (req.method === 'GET' && !action) {
     const list = floor.workers.list();
-    const free = nextFreeSeat((id) => floor.workers.deskOccupied(id), floor.plan.wing);
+    const free = nextFreeSeat((id) => roomDeskOccupied(ctx, id), ctx.room.plan.wing);
     return send(res, 200, {
       floor: { id: floor.id, name: floor.def.name, repo: floor.def.repo, branch: floor.project.branch },
       you: me.id,
@@ -144,7 +147,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
 
   const ask = readHireRequest(body, floor.project.agentProviders);
   if (typeof ask === 'string') return send(res, 400, { error: ask });
-  const desk = ask.desk ?? nextFreeSeat((id) => floor.workers.deskOccupied(id), floor.plan.wing)?.id;
+  const desk = ask.desk ?? nextFreeSeat((id) => roomDeskOccupied(ctx, id), ctx.room.plan.wing)?.id;
   if (!desk) return send(res, 409, { error: 'Every desk and bean bag is taken: send someone home first' });
   // A model or effort is the office's default worker's unless it says whose.
   const provider = ask.provider ?? (ask.model || ask.effort ? floor.workers.officeDefault.provider : undefined);

@@ -1,0 +1,196 @@
+/* ---- The projects panel: the one room's projects, and adding another ------------------------- */
+.modal.projects {
+  width: min(640px, 100%);
+}
+.projects .intro {
+  margin: 0 0 12px;
+  font-weight: 700;
+}
+.projects .projects-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(420px, calc(100vh - 280px));
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.projects .project-btn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+  transition: transform .05s;
+}
+.projects .project-btn:hover:not(:disabled) {
+  background: var(--paper-2);
+}
+.projects .project-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.projects .project-btn:disabled {
+  cursor: default;
+}
+.projects .project-btn.here {
+  background: var(--paper-2);
+  box-shadow: none;
+  transform: translateY(2px);
+}
+.projects .project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.projects .project-off {
+  padding: 0 12px;
+  font-size: 16px;
+}
+.projects .project-off:hover {
+  background: #ffe3d6;
+}
+.projects .project-no {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+}
+.projects .project-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.projects .project-name {
+  font-weight: 900;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects .here-tag {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.projects .project-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects .project-stats {
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.projects .project-stats .waiting {
+  color: var(--bad);
+}
+.projects .clone-bar {
+  display: block;
+  height: 8px;
+  margin-top: 6px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper-2);
+  overflow: hidden;
+}
+.projects .clone-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+.projects .actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.projects .add {
+  margin-top: 12px;
+}
+.projects .add h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 900;
+}
+.projects .repo-search {
+  display: flex;
+  gap: 8px;
+}
+.projects .repo-search input {
+  flex: 1;
+}
+.projects .repo-list {
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+}
+.projects .repo {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 10px;
+  border-bottom: 2px solid var(--paper-2);
+  cursor: pointer;
+}
+.projects .repo:last-child {
+  border-bottom: 0;
+}
+.projects .repo:hover {
+  background: var(--paper-2);
+}
+.projects .repo.sel {
+  background: #ffe3d6;
+}
+.projects .repo .nm {
+  font-weight: 800;
+  white-space: nowrap;
+}
+.projects .repo .desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects .repo .when {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.projects .note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.projects .note.busy {
+  color: var(--ink);
+}
+.projects .err {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}

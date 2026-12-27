@@ -1,28 +1,21 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { BoardCard, BoardCardDetail, ChangesState, CustomBoardDef, CustomBoardState, FloorInfo, PeerInfo, ProjectInfo, ServerMsg, WorkerInfo } from '../shared/protocol.js';
+import type { BoardCard, BoardCardDetail, ChangesState, CustomBoardDef, CustomBoardState, FloorInfo, JailState, PeerInfo, ProjectInfo, ServerMsg, WorkerInfo } from '../shared/protocol.js';
 import { isBusy } from '../shared/status.js';
 import { DESK_BY_ID } from '../shared/layout.js';
 import type { FloorDef } from './building.js';
 import { excludeFromGit } from './config.js';
 import { agentProviders, configuredProvider } from './agents.js';
 import { WorkerManager, workedMs, type HookEnv, type RunAs } from './workers.js';
+import type { WorkerInfo as WInfo } from '../shared/protocol.js';
 import { GitHub, MergeWatch } from './github.js';
 import type { GhAs } from './signins.js';
 import { TaskQueue } from './queue.js';
 import { Changes } from './changes.js';
-import { Decor } from './decor.js';
-import { FloorPlanStore } from './floorplan.js';
 import { Docs } from './docs.js';
 import type { BoardSource, IssuesSource, PullsSource, QueueSource } from './connectors.js';
-import { Dog } from './dog.js';
-import { Court } from './court.js';
-import { Jail } from './jail.js';
-import { Garage } from './garage.js';
-import { Jukebox } from './jukebox.js';
-import { Whiteboard } from './whiteboard.js';
-import { MeetingRoom } from './meetings.js';
+import { MeetingRoom, type MeetingDeps } from './meetings.js';
 import { Worktrees, type WorktreeCleanup } from './worktrees.js';
 import { landedWork, landedWorkers, type Landed } from './leave-on-merge.js';
 import type { Ledger } from './usage.js';
@@ -59,22 +52,29 @@ export interface FloorContext {
   termData(workerId: string, data: string, viewers: string[]): void;
   /** What a worker changed, for whoever has its Changes window open. */
   changes(state: ChangesState, clients: string[]): void;
-  /** A worker on this floor changed, or left (then just its id). */
+  /** A worker on this project changed, or left (then just its id). */
   workerChanged(floor: Floor, w: WorkerInfo | string): void;
-  /** How many people are on this floor right now. */
-  people(floor: Floor): number;
-  /** Who's on this floor, and where they stand. */
-  peers(floor: Floor): PeerInfo[];
+  /** Everyone in the room, and where they stand. */
+  peers(): PeerInfo[];
   /** ⚙️ Settings: a worker whose pull request merged goes home by itself. */
   leaveOnMerge(): boolean;
-  /** Another floor of the building: a worker across repositories works in its project too (see WorkerInfo.repos). */
+  /** Another project of the office: a worker across repositories works in its project too (see WorkerInfo.repos). */
   floor(id: string): Floor | undefined;
-  /** This floor's pull requests came back: a worker on another floor with a repository here may have landed. */
+  /** This project's pull requests came back: a worker on another project with a repository here may have landed. */
   pullsChanged(floor: Floor): void;
-  /** Whether a worker on another floor works in this floor's project too. */
+  /** Whether a worker on another project works in this project too. */
   lent(floor: Floor): boolean;
-  /** Whether the building's map locks up workers sent home (see MapPlan.sendHome), instead of letting them go. */
+  /** Whether the room's map locks up workers sent home (see MapPlan.sendHome), instead of letting them go. */
   locksUp(): boolean;
+  /** Every project of the office (there's one room, so a desk is taken by any project's workers). */
+  readonly floors: Map<string, Floor>;
+  /** The room's own state: the signs, the dog, the meeting table, the arcade and the ball. */
+  readonly room: {
+    plan: { wing: number };
+    meetings: { onWorker(w: WorkerInfo): void; onWorkerGone(workerId: string): void };
+    dog: { onWorker(w: WorkerInfo): void; onWorkerGone(workerId: string): void };
+    jail: { add(w: { id: string; name: string; color: string; workedMs?: number }): JailState };
+  };
 }
 
 /** The open pull request on a floor's board whose head is `branch`. */
@@ -123,25 +123,13 @@ export class Floor {
   readonly github: GitHub;
   readonly queue: TaskQueue;
   readonly changes: Changes;
-  readonly decor: Decor;
-  /** The signs over its desks, and how far its back office is built out. */
-  readonly plan: FloorPlanStore;
-  readonly jukebox: Jukebox;
-  /** The whiteboard everyone on the floor draws on together. */
-  readonly whiteboard: Whiteboard;
-  /** The meeting room, where workers work through a question together (see meetings.ts). */
-  readonly meetings: MeetingRoom;
   /** The bookshelf: the project's Markdown files (see docs.ts). */
   readonly docs: Docs;
   /** Settles once the workers whose terminals outlived the last office are picked back up, and the rest woken. */
   readonly ready: Promise<void>;
-  readonly dog: Dog;
-  /** The basketball by the hoop: who has it, or how it was last thrown. */
-  readonly court = new Court();
-  /** The cars in the garage: who's in which, and where their drivers have left them. */
-  readonly garage = new Garage();
-  /** Workers sent home on a map that locks them up (see MapPlan.sendHome). */
-  readonly jail: Jail;
+  /** What the room's meeting table needs to run a meeting in this project's checkout. */
+  readonly meetingWorkers: MeetingDeps['workers'];
+  readonly meetingTrees: MeetingDeps['trees'];
   private timer: NodeJS.Timeout;
   /** Pull requests merging, to ring the gong for. */
   private merges = new MergeWatch();
@@ -161,17 +149,6 @@ export class Floor {
     excludeFromGit(def.dir);
     this.project = projectInfo(def.dir, def.name, ctx.agentCmd, ctx.agentArgs, def.externalId, def.url);
     this.docs = new Docs(def.dir);
-    // Before the workers and the dog: the back office's desks are only there once it's built.
-    this.plan = new FloorPlanStore(dataDir);
-    this.jail = new Jail(dataDir);
-
-    // Before the workers, so it hears about the ones who wake up needing input.
-    this.dog = new Dog(def.id, dataDir, {
-      workers: () => this.workers?.list() ?? [],
-      people: () => ctx.peers(this),
-      send: (dog) => ctx.emit(this, { t: 'dog', dog }),
-      wing: () => this.plan.wing,
-    });
 
     this.workers = new WorkerManager(
       def.dir,
@@ -181,11 +158,12 @@ export class Floor {
       ctx.hook,
       {
         update: (worker) => {
+          worker.project = def.name;
           ctx.emit(this, { t: 'worker.update', worker });
           // Still being built: the first updates come from waking the workers already at their desks.
           this.queue?.onWorker(worker);
-          this.meetings?.onWorker(worker);
-          this.dog.onWorker(worker);
+          ctx.room?.meetings.onWorker(worker);
+          ctx.room?.dog.onWorker(worker);
           ctx.workerChanged(this, worker);
           // Its turn ended, or whoever had its terminal open closed it: it may be free to go now.
           this.sendLandedHome();
@@ -195,11 +173,11 @@ export class Floor {
           // Sent home on a map that keeps workers (the castle locks them up, the station puts them out
           // of its airlock): it's kept, for good (a meeting's workers aren't sent home when it's over,
           // just let go).
-          const jail = info && !info.meeting && ctx.locksUp() ? this.jail.add({ ...info, workedMs: workedMs(info) }) : undefined;
+          const jail = info && !info.meeting && ctx.locksUp?.() ? ctx.room?.jail.add({ ...info, workedMs: workedMs(info) }) : undefined;
           ctx.emit(this, { t: 'worker.remove', workerId, ...(jail ? { jail } : {}) });
           this.queue?.onWorkerGone(workerId);
-          this.meetings?.onWorkerGone(workerId);
-          this.dog.onWorkerGone(workerId);
+          ctx.room?.meetings.onWorkerGone(workerId);
+          ctx.room?.dog.onWorkerGone(workerId);
           ctx.workerChanged(this, workerId);
         },
         data: (workerId, data, viewers) => ctx.termData(workerId, data, viewers),
@@ -212,7 +190,12 @@ export class Floor {
       ctx.runAs,
       ctx.dshProfile,
     );
-    this.workers.wing = () => this.plan.wing;
+    this.workers.wing = () => ctx.room?.plan.wing ?? 0;
+    this.workers.projectName = () => def.name;
+    // Workers picked back up from the last office belong to this project too.
+    for (const w of this.workers.list()) w.project = def.name;
+    // There's one room: a desk another project's worker sits at is taken for this one too.
+    this.workers.elsewhere = (deskId) => [...ctx.floors.values()].some((f) => f !== this && f.workers.list().some((w) => w.deskId === deskId));
 
     this.github = new GitHub(
       def.dir,
@@ -274,34 +257,20 @@ export class Floor {
       worktreeNote: () => officePrompt(ctx.prompts, 'queue.worktree'),
     }, queueAdapter ? { adapter: queueAdapter, floor: this } : undefined);
 
-    // Meetings seat their own workers round the meeting room's table and run them round by round.
+    // What the room's meeting table needs to run a meeting in this project's checkout.
     const workers = this.workers;
-    this.meetings = new MeetingRoom(
-      def.dir,
-      dataDir,
-      {
-        defaultProvider: this.workers.defaultProvider,
-        get officeDefault() {
-          return workers.officeDefault;
-        },
-        list: () => this.workers.list(),
-        seat: (deskId, by, prompt, provider, model, effort, meeting, owner) => this.workers.spawn(deskId, by, prompt, false, 'agent', provider, model, effort, meeting, owner),
-        prompt: (id, text, by) => this.workers.prompt(id, text, by),
-        write: (id, data, by) => this.workers.write(id, data, by),
-        kill: (id) => this.workers.kill(id),
+    this.meetingWorkers = {
+      defaultProvider: this.workers.defaultProvider,
+      get officeDefault() {
+        return workers.officeDefault;
       },
-      this.project.branch ? new Worktrees(def.dir) : undefined,
-      {
-        update: (state) => ctx.emit(this, { t: 'meeting', state }),
-        toast: (text, level) => ctx.toast(this, text, level),
-        hiringPaused: () => ctx.ledger.hiringPaused,
-        postReview: (pr, file, owner) => {
-          const as = ctx.ghAs(owner);
-          return typeof as === 'string' ? Promise.reject(new Error(as)) : this.github.review(pr, file, as);
-        },
-        prompt: (id) => ctx.prompts.text(id),
-      },
-    );
+      list: () => this.workers.list(),
+      seat: (deskId, by, prompt, provider, model, effort, meeting, owner) => this.workers.spawn(deskId, by, prompt, false, 'agent', provider, model, effort, meeting, owner),
+      prompt: (id, text, by) => this.workers.prompt(id, text, by),
+      write: (id, data, by) => this.workers.write(id, data, by),
+      kill: (id) => this.workers.kill(id),
+    };
+    this.meetingTrees = this.project.branch ? new Worktrees(def.dir) : undefined;
 
     // What each worker changed, for the Changes window at its desk (see changes.ts).
     this.changes = new Changes(
@@ -333,9 +302,6 @@ export class Floor {
       },
     );
 
-    this.decor = new Decor(dataDir);
-    this.jukebox = new Jukebox(dataDir);
-    this.whiteboard = new Whiteboard(dataDir);
     this.ready = this.workers.start();
 
     void this.github.refresh();
@@ -510,7 +476,7 @@ export class Floor {
   }
 
   private active(): boolean {
-    return this.ctx.people(this) > 0 || this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status)) || this.queue.state().tasks.some((t) => t.status !== 'done') || this.meetings.state().current?.status === 'running';
+    return this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status)) || this.queue.state().tasks.some((t) => t.status !== 'done');
   }
 
   info(): FloorInfo {
@@ -521,7 +487,6 @@ export class Floor {
       repo: this.def.repo,
       dir: this.dir,
       branch: this.project.branch,
-      palette: this.def.palette,
       addedBy: this.def.addedBy,
       addedAt: this.def.addedAt,
       externalId: this.def.externalId,
@@ -529,8 +494,6 @@ export class Floor {
       workers: ws.filter((w) => !DESK_BY_ID.get(w.deskId)?.station).length,
       busy: ws.filter((w) => w.status === 'working').length,
       waiting: ws.filter((w) => w.kind === 'agent' && (w.status === 'needs_input' || (w.status === 'done' && !w.acked))).length,
-      people: this.ctx.people(this),
-      wing: this.plan.wing,
     };
   }
 
@@ -538,12 +501,9 @@ export class Floor {
   shutdown(keep = false) {
     clearInterval(this.timer);
     clearTimeout(this.landedTimer);
-    this.dog.stop();
     this.github.stop();
     this.queue.shutdown();
-    this.meetings.shutdown();
     this.changes.stop();
-    this.whiteboard.flush();
     this.workers.shutdown(keep);
   }
 }
