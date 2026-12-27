@@ -5,8 +5,8 @@ import { DESK_SIZE, DESKS, WING, WING_DESKS, wingLevel, type DeskDef } from './l
 
 /**
  * A sign hanging from the ceiling over a desk, naming what it's for ("Operations", "Code cleanup").
- * Desks stand back to back in pairs and a pair shares one sign, so both desks of a pair carry the
- * same one (see signKey).
+ * Desks stand in islands of four (two back-to-back pairs side by side) and the island shares one
+ * sign, so its four desks carry the same one (see signKey).
  */
 export interface DeskLabel {
   text: string;
@@ -20,7 +20,7 @@ export interface DeskLabel {
 export interface FloorPlan {
   /** How many rows the back office is built out (0 is just the room), up to WING.rows. */
   wing: number;
-  /** Signs by desk id: the two desks of a pair share the same one. */
+  /** Signs by desk id: the four desks of an island share the same one. */
   labels: Record<string, DeskLabel>;
 }
 
@@ -43,7 +43,7 @@ export const SIGN_COLORS = [
 /** A few to start from, in the label window. */
 export const LABEL_IDEAS = ['Operations', 'Code cleanup', 'Frontend', 'Backend', 'Bug fixes', 'Docs', 'Infra', 'Research'];
 
-/** The signs pairs start out with, in turn: Front, Back, Lib, Other. */
+/** The signs islands start out with, in turn: Front, Back, Lib, Other. */
 export const DEFAULT_LABELS = [
   { text: 'Front', color: '#118ab2' },
   { text: 'Back', color: '#9b5de5' },
@@ -55,37 +55,54 @@ export const DEFAULT_LABELS = [
 const ALL_DESKS: DeskDef[] = [...DESKS, ...WING_DESKS];
 const LABELABLE = new Set(ALL_DESKS.map((d) => d.id));
 
-/** Desks standing back to back with another, across a pair. */
-function mateOf(desk: DeskDef): DeskDef | undefined {
-  return ALL_DESKS.find(
-    (e) => e !== desk && Math.abs(e.x - desk.x) < 0.01 && Math.abs(Math.abs(e.z - desk.z) - DESK_SIZE.depth) < 0.01 && Math.abs(Math.cos(e.rotY) + Math.cos(desk.rotY)) < 0.01,
+/** Two desks facing away from each other, back to back across a pair. */
+function isPair(a: DeskDef, b: DeskDef): boolean {
+  return (
+    a !== b &&
+    Math.abs(a.x - b.x) < 0.01 &&
+    Math.abs(Math.abs(a.z - b.z) - DESK_SIZE.depth) < 0.01 &&
+    Math.abs(Math.cos(a.rotY) + Math.cos(b.rotY)) < 0.01
   );
 }
 
-/** The desks that share each sign: one sign per pair, keyed by the first desk of the pair. */
-const PAIRS = new Map<string, string[]>();
-/** The pair key each desk belongs to. */
-const PAIR_OF = new Map<string, string>();
+/** Whether two desks sit side by side in the same pair, facing the same way. */
+function isSideBySide(a: DeskDef, b: DeskDef): boolean {
+  return a !== b && Math.abs(a.z - b.z) < 0.01 && Math.abs(Math.abs(a.x - b.x) - 2.2) < 0.01 && Math.abs(a.rotY - b.rotY) < 0.01;
+}
+
+/** The desks that share each sign: one island of four (a pair and the pair beside it), keyed by its first desk. */
+const ISLANDS = new Map<string, string[]>();
+/** The island key each desk belongs to. */
+const ISLAND_OF = new Map<string, string>();
 for (const d of ALL_DESKS) {
-  const mate = mateOf(d);
-  const key = mate && ALL_DESKS.indexOf(mate) < ALL_DESKS.indexOf(d) ? mate.id : d.id;
-  const ids = PAIRS.get(key) ?? [];
-  if (!ids.includes(d.id)) ids.push(d.id);
-  PAIRS.set(key, ids);
-  PAIR_OF.set(d.id, key);
+  if (ISLAND_OF.has(d.id)) continue;
+  const ids = [d.id];
+  const beside = ALL_DESKS.find((e) => isSideBySide(d, e));
+  if (beside) ids.push(beside.id);
+  for (const one of [...ids]) {
+    const desk = ALL_DESKS.find((x) => x.id === one)!;
+    const mate = ALL_DESKS.find((e) => isPair(desk, e));
+    if (mate && !ids.includes(mate.id)) ids.push(mate.id);
+  }
+  const order = (id: string) => ALL_DESKS.findIndex((x) => x.id === id);
+  for (const id of ids) ISLAND_OF.set(id, d.id);
+  ISLANDS.set(
+    d.id,
+    ids.sort((a, b) => order(a) - order(b)),
+  );
 }
 
-/** One sign per back-to-back pair: the desks under it, keyed by the first of them. */
-export const SIGN_PAIRS: ReadonlyMap<string, readonly string[]> = PAIRS;
+/** One sign per island of four desks: the desks under it, keyed by the first of them. */
+export const SIGN_ISLANDS: ReadonlyMap<string, readonly string[]> = ISLANDS;
 
-/** The desk key a sign is stored under: the first desk of its back-to-back pair (or itself). */
+/** The desk key a sign is stored under: the first desk of its island (or itself). */
 export function signKey(deskId: string): string {
-  return PAIR_OF.get(deskId) ?? deskId;
+  return ISLAND_OF.get(deskId) ?? deskId;
 }
 
-/** The sign a pair starts out with: DEFAULT_LABELS in turn over the pairs, Front, Back, Lib, Other. */
+/** The sign an island starts out with: DEFAULT_LABELS in turn over the islands, Front, Back, Lib, Other. */
 export function defaultLabel(deskId: string): { text: string; color: string } {
-  const order = [...SIGN_PAIRS.keys()].indexOf(signKey(deskId));
+  const order = [...SIGN_ISLANDS.keys()].indexOf(signKey(deskId));
   return DEFAULT_LABELS[(order < 0 ? 0 : order) % DEFAULT_LABELS.length];
 }
 
@@ -115,13 +132,13 @@ export function cleanPlan(raw: unknown): FloorPlan {
   const r = raw && typeof raw === 'object' ? (raw as Partial<Record<keyof FloorPlan, unknown>>) : {};
   const stored = r.labels && typeof r.labels === 'object' ? (r.labels as Record<string, unknown>) : {};
   const labels: Record<string, DeskLabel> = {};
-  for (const [key, ids] of SIGN_PAIRS) {
+  for (const [key, ids] of SIGN_ISLANDS) {
     const entry = (id: string): Partial<Record<keyof DeskLabel, unknown>> | undefined => {
       const l = stored[id];
       return l && typeof l === 'object' ? (l as Partial<Record<keyof DeskLabel, unknown>>) : undefined;
     };
-    // One sign per pair: the key desk's entry wins, else the mate's (a sign hung before the pair
-    // shared one), else the one the pair starts out with.
+    // One sign per island: the key desk's entry wins, else any of the island's (a sign hung before
+    // the island shared one), else the one the island starts out with.
     const s = entry(key) ?? ids.map(entry).find(Boolean);
     let label: DeskLabel;
     if (s && typeof s.text === 'string') {

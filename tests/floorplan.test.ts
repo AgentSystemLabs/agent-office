@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FloorPlanStore } from '../src/server/floorplan.js';
-import { DEFAULT_LABELS, MAX_LABEL, SIGN_COLORS, SIGN_PAIRS, cleanLabel, cleanPlan, defaultLabel, signKey } from '../src/shared/floorplan.js';
-import { BEANBAGS, DESKS, WING, WING_DESKS, beanbagsOut, builtDesks, nextFreeSeat } from '../src/shared/layout.js';
+import { DEFAULT_LABELS, MAX_LABEL, SIGN_COLORS, SIGN_ISLANDS, cleanLabel, cleanPlan, defaultLabel, signKey } from '../src/shared/floorplan.js';
+import { BEANBAGS, DESKS, DESK_BY_ID, WING, WING_DESKS, beanbagsOut, builtDesks, nextFreeSeat } from '../src/shared/layout.js';
 
 function withDir(fn: (dir: string) => void) {
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-office-floorplan-'));
@@ -16,15 +16,16 @@ function withDir(fn: (dir: string) => void) {
   }
 }
 
-test('signs go up over a pair of desks, get changed and come down, and stay across restarts', () => {
+test('signs go up over an island of four desks, get changed and come down, and stay across restarts', () => {
   withDir((dir) => {
     const plan = new FloorPlanStore(dir);
-    // Desk 3 faces desk 1 back to back, so they share one sign.
+    // Desks 1-4 are an island (two pairs side by side) and share one sign.
     const hung = plan.label('desk-3', '  Code   cleanup ', SIGN_COLORS[4].color, 'Ada');
-    // The pair came with its own sign, Front/Back/Lib/Other in turn.
+    // The island came with its own sign, Front/Back/Lib/Other in turn.
     assert.ok(typeof hung !== 'string' && hung.label && hung.old?.text === 'Front');
-    assert.deepEqual({ ...plan.state().labels['desk-3'], at: 0 }, { text: 'Code cleanup', color: SIGN_COLORS[4].color, by: 'Ada', at: 0 });
-    assert.deepEqual({ ...plan.state().labels['desk-1'], at: 0 }, { text: 'Code cleanup', color: SIGN_COLORS[4].color, by: 'Ada', at: 0 });
+    for (const id of ['desk-1', 'desk-2', 'desk-3', 'desk-4']) {
+      assert.deepEqual({ ...plan.state().labels[id], at: 0 }, { text: 'Code cleanup', color: SIGN_COLORS[4].color, by: 'Ada', at: 0 }, id);
+    }
     // A color that isn't one of the signs' is the first one.
     const changed = plan.label('desk-1', 'Operations', '#123456', 'Bo');
     assert.ok(typeof changed !== 'string' && changed.old?.text === 'Code cleanup');
@@ -41,28 +42,34 @@ test('signs go up over a pair of desks, get changed and come down, and stay acro
   });
 });
 
-test('each back-to-back pair has one sign, Front, Back, Lib, Other in turn', () => {
+test('each island of four desks has one sign, Front, Back, Lib, Other in turn', () => {
   withDir((dir) => {
     const plan = new FloorPlanStore(dir);
     const labels = plan.state().labels;
     assert.deepEqual(DEFAULT_LABELS.map((d) => d.text), ['Front', 'Back', 'Lib', 'Other']);
-    assert.equal(SIGN_PAIRS.size, [...DESKS, ...WING_DESKS].length / 2, 'one sign per pair of desks');
-    for (const [key, ids] of SIGN_PAIRS) {
-      assert.equal(ids.length, 2, key);
+    // The room's 16 desks are 4 islands of 4; the back office's rows are one island each.
+    const room = [...SIGN_ISLANDS.values()].filter((ids) => ids.every((id) => !DESK_BY_ID.get(id)!.wing));
+    assert.equal(room.length, DESKS.length / 4, 'one sign per island of four');
+    for (const ids of room) assert.equal(ids.length, 4, ids.join(','));
+    for (const [key, ids] of SIGN_ISLANDS) {
       assert.equal(signKey(key), key);
-      assert.equal(labels[ids[0]].text, labels[ids[1]].text, `${ids.join(' and ')} share a sign`);
-      assert.equal(labels[ids[0]].color, labels[ids[1]].color);
+      for (const id of ids) {
+        assert.equal(labels[id].text, labels[key].text, `${id} shares ${key}'s sign`);
+        assert.equal(labels[id].color, labels[key].color);
+        assert.equal(signKey(id), key);
+      }
       assert.equal(labels[key].text, defaultLabel(key).text);
     }
-    // Desk 3 shares desk 1's sign; desk 2 and desk 4 (the pair next to it) have the next one.
-    assert.equal(labels['desk-3'].text, 'Front');
+    // Desks 1-4 share one sign; desks 5-8 have the next.
     assert.deepEqual({ text: labels['desk-1'].text, color: labels['desk-1'].color, by: labels['desk-1'].by }, { text: 'Front', color: DEFAULT_LABELS[0].color, by: '' });
-    assert.equal(labels['desk-2'].text, 'Back');
-    assert.equal(labels['desk-4'].text, 'Back');
-    assert.equal(labels['desk-5'].text, 'Lib');
+    for (const id of ['desk-2', 'desk-3', 'desk-4']) assert.equal(labels[id].text, 'Front', id);
+    for (const id of ['desk-5', 'desk-6', 'desk-7', 'desk-8']) assert.equal(labels[id].text, 'Back', id);
+    assert.equal(labels['desk-9'].text, 'Lib');
+    assert.equal(labels['desk-13'].text, 'Other');
     assert.equal(labels[WING_DESKS[0].id].text, defaultLabel(WING_DESKS[0].id).text);
-    assert.equal(plan.label('desk-2', 'Payments', undefined, 'Ada').old?.text, 'Back');
-    assert.equal(plan.state().labels['desk-4'].text, 'Payments');
+    plan.label('desk-2', 'Payments', undefined, 'Ada');
+    for (const id of ['desk-1', 'desk-2', 'desk-3', 'desk-4']) assert.equal(plan.state().labels[id].text, 'Payments', id);
+    assert.equal(plan.state().labels['desk-5'].text, 'Back');
   });
 });
 
@@ -107,12 +114,10 @@ test('a broken or tampered plan file comes back as what is valid of it', () => {
     assert.equal(plan.wing, WING.rows);
     assert.equal(plan.labels['desk-1'].text, 'Ops');
     assert.equal(plan.labels['desk-1'].color, SIGN_COLORS[0].color);
-    // A blank text is a sign that was taken down, and it stays down; its pair shares it.
-    assert.equal(plan.labels['desk-2'].text, '');
-    assert.equal(plan.labels['desk-4'].text, '');
-    // Every other pair falls back to the one it starts out with; desk 1's pair shares its sign.
-    assert.equal(plan.labels['desk-3'].text, 'Ops');
-    assert.equal(plan.labels['desk-5'].text, DEFAULT_LABELS[2].text);
+    // The island's key entry wins, and the whole island shares it.
+    for (const id of ['desk-1', 'desk-2', 'desk-3', 'desk-4']) assert.equal(plan.labels[id].text, 'Ops', id);
+    // An island with no stored sign falls back to the one it starts out with.
+    assert.equal(plan.labels['desk-5'].text, defaultLabel('desk-5').text);
     assert.equal(plan.labels['beanbag-2'], undefined);
     writeFileSync(path.join(dir, 'floorplan.json'), '{nope');
     assert.deepEqual(new FloorPlanStore(dir).state(), cleanPlan(undefined));
