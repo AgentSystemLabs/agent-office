@@ -45,9 +45,13 @@ export interface FloorContext {
   runAs?: RunAs;
   /** How to run gh as an account: its own sign-in, the office's (undefined), or why it can't. */
   ghAs(owner: string | undefined): GhAs | undefined | string;
-  /** To everyone on this floor. */
+  /** To everyone looking at this project's boards. */
   emit(floor: Floor, msg: ServerMsg, droppable?: boolean): void;
   toast(floor: Floor, text: string, level?: ToastLevel): void;
+  /** To everyone in the room, whichever project they're looking at: a worker sits in the one room. */
+  broadcast(msg: ServerMsg, droppable?: boolean): void;
+  /** A toast for everyone in the room. */
+  toastAll(text: string, level?: ToastLevel): void;
   /** A worker's terminal output, for whoever has that terminal open. */
   termData(workerId: string, data: string, viewers: string[]): void;
   /** What a worker changed, for whoever has its Changes window open. */
@@ -159,7 +163,7 @@ export class Floor {
       {
         update: (worker) => {
           worker.project = def.name;
-          ctx.emit(this, { t: 'worker.update', worker });
+          ctx.broadcast({ t: 'worker.update', worker });
           // Still being built: the first updates come from waking the workers already at their desks.
           this.queue?.onWorker(worker);
           ctx.room?.meetings.onWorker(worker);
@@ -174,14 +178,14 @@ export class Floor {
           // of its airlock): it's kept, for good (a meeting's workers aren't sent home when it's over,
           // just let go).
           const jail = info && !info.meeting && ctx.locksUp?.() ? ctx.room?.jail.add({ ...info, workedMs: workedMs(info) }) : undefined;
-          ctx.emit(this, { t: 'worker.remove', workerId, ...(jail ? { jail } : {}) });
+          ctx.broadcast({ t: 'worker.remove', workerId, ...(jail ? { jail } : {}) });
           this.queue?.onWorkerGone(workerId);
           ctx.room?.meetings.onWorkerGone(workerId);
           ctx.room?.dog.onWorkerGone(workerId);
           ctx.workerChanged(this, workerId);
         },
         data: (workerId, data, viewers) => ctx.termData(workerId, data, viewers),
-        screen: (workerId, frame) => ctx.emit(this, { t: 'screen', workerId, ...frame }, true),
+        screen: (workerId, frame) => ctx.broadcast({ t: 'screen', workerId, ...frame }, true),
         toast: (text, level) => ctx.toast(this, text, level),
       },
       ctx.ledger,
@@ -367,10 +371,10 @@ export class Floor {
 
   private goHome(worker: WorkerInfo, why: string, head?: string, heads?: Record<string, string | undefined>) {
     const done = this.workers.kill(worker.id, undefined, head, heads);
-    this.ctx.toast(this, `🏠 ${worker.name} went home: ${why}`);
+    this.ctx.toastAll(`🏠 ${worker.name} went home: ${why}`);
     void done.then(({ note, error }) => {
-      if (note) this.ctx.toast(this, note);
-      if (error) this.ctx.toast(this, error, 'warn');
+      if (note) this.ctx.toastAll(note);
+      if (error) this.ctx.toastAll(error, 'warn');
     });
   }
 

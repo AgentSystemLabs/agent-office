@@ -497,3 +497,33 @@ test('the hook server answers only workers, with their own token', async () => {
     assert.match(((await res.json()) as { error: string }).error, /AGENT_OFFICE_WORKER_ID/);
   }
 });
+
+test("a worker sent home reaches everyone in the room, whichever project they're looking at", async () => {
+  // A second project, so someone can be looking at one project's boards while the other's worker goes home.
+  const other = path.join(tmp, 'other');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(path.join(other, 'README.md'), '# other\n');
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init']]) execFileSync('git', args, { cwd: other });
+
+  const a = await Browser.open('?name=Ada');
+  const welcome = await a.take('welcome');
+  a.send({ t: 'floor.add', repo: other });
+  const added = await a.take('floor.added');
+  assert.ok(added.floor, added.error ?? 'the project was added');
+
+  const b = await Browser.open(`?name=Bo&project=${added.floor}`);
+  const bWelcome = await b.take('welcome');
+  assert.equal(bWelcome.floor, added.floor);
+
+  const desk = ['desk-1', 'desk-2', 'desk-3', 'desk-4', 'desk-5'].find((id) => !welcome.workers.some((w) => w.deskId === id)) ?? 'beanbag-1';
+  a.send({ t: 'worker.spawn', deskId: desk, kind: 'shell' });
+  const hired = await a.take('worker.update', (m) => m.worker.kind === 'shell');
+  // Everyone in the room sees it, and sees it go, even while looking at another project's boards.
+  await b.take('worker.update', (m) => m.worker.id === hired.worker.id);
+  a.send({ t: 'worker.kill', workerId: hired.worker.id });
+  await b.take('worker.remove', (m) => m.workerId === hired.worker.id);
+  await b.take('toast', (m) => m.text.includes('sent') && m.text.includes('home'));
+
+  await b.close();
+  await a.close();
+});

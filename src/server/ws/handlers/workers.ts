@@ -59,10 +59,10 @@ export const workerHandlers = {
     const { floor, info } = w;
     // The worker leaves right away; its worktree is dealt with after that, and the outcome follows.
     const done = floor.sendHome(info.id, CLEANUPS.has(String(msg.cleanup)) ? msg.cleanup : undefined);
-    ctx.toastFloor(floor, `${who} sent ${info.name} home`);
+    ctx.toastAll(`${who} sent ${info.name} home`);
     void done.then(({ note, error }) => {
-      if (note) ctx.toastFloor(floor, note);
-      if (error) ctx.toastFloor(floor, error, 'warn');
+      if (note) ctx.toastAll(note);
+      if (error) ctx.toastAll(error, 'warn');
     });
   },
   'worker.worktree'(ctx, c, msg) {

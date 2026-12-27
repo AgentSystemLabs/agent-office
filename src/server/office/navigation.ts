@@ -1,7 +1,7 @@
 import type { Floor } from '../floor.js';
 import type { Ctx, Navigation } from './context.js';
 import type { Client } from './client.js';
-import { floorView } from './views.js';
+import { allScreensOf, floorView } from './views.js';
 
 /** Picking the project whose boards you look at. There's one room: you never leave it. */
 export function navigation(ctx: Ctx): Navigation {
@@ -13,6 +13,7 @@ export function navigation(ctx: Ctx): Navigation {
     if (c.peer.project === floor.id) return;
     c.peer.project = floor.id;
     ctx.sendTo(c, { t: 'project.view', peers: [...ctx.clients.values()].map((o) => o.peer), ...floorView(ctx, floor) });
+    allScreensOf(ctx, c);
     ctx.broadcast({ t: 'peer.update', peer: c.peer }, c.id);
     floor.arrived();
     floor.workers.wakeAll();
@@ -23,6 +24,7 @@ export function navigation(ctx: Ctx): Navigation {
   const toLobby = (c: Client) => {
     delete c.peer.project;
     ctx.sendTo(c, { t: 'project.view', peers: [...ctx.clients.values()].map((o) => o.peer), ...floorView(ctx, undefined) });
+    allScreensOf(ctx, c);
     ctx.broadcast({ t: 'peer.update', peer: c.peer }, c.id);
   };
 

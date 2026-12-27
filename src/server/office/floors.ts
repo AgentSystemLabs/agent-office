@@ -126,6 +126,8 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
     boardAdapters: () => ctx.integrations.boardAdapters,
     emit: ctx.toFloor,
     toast: ctx.toastFloor,
+    broadcast: (msg, droppable) => ctx.broadcast(msg, undefined, droppable),
+    toastAll: ctx.toastAll,
     termData: (workerId, data, viewers) => {
       const json = JSON.stringify({ t: 'term.data', workerId, data } satisfies ServerMsg);
       for (const id of viewers) {
