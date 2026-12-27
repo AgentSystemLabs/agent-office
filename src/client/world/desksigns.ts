@@ -145,7 +145,7 @@ export function buildDeskSigns(): DeskSigns {
   const twoSided = (id: string, labels: Record<string, DeskLabel>, built: (desk: DeskDef) => boolean) => {
     const other = PARTNER.get(id);
     const desk = other ? DESK_BY_ID.get(other) : undefined;
-    return !!desk && built(desk) && !labels[desk.id];
+    return !!desk && built(desk) && !labels[desk.id]?.text;
   };
 
   // The office's font may still be on its way the first time a sign is painted.
@@ -160,15 +160,20 @@ export function buildDeskSigns(): DeskSigns {
     group,
     get: (deskId) => hung.get(deskId)?.root,
     set(labels, built) {
-      for (const [id, h] of hung) {
+      /** The sign a desk shows: no text means it was taken down. */
+      const shown = (id: string) => {
         const l = labels[id];
+        return l && l.text ? l : undefined;
+      };
+      for (const [id, h] of hung) {
+        const l = shown(id);
         if (l && keyOf(l, twoSided(id, labels, built)) === h.key) continue;
         drop(h);
         hung.delete(id);
       }
       for (const [id, label] of Object.entries(labels)) {
         const desk = DESK_BY_ID.get(id);
-        if (!desk) continue;
+        if (!desk || !label.text) continue;
         let h = hung.get(id);
         if (!h) hung.set(id, (h = make(desk, label, twoSided(id, labels, built))));
         h.root.visible = built(desk);

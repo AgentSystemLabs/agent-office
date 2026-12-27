@@ -30,8 +30,9 @@ export class FloorPlanStore {
     const clean = cleanLabel(text);
     const old = this.plan.labels[deskId];
     if (!clean) {
-      if (!old) return {};
-      delete this.plan.labels[deskId];
+      if (!old || !old.text) return {};
+      // A taken-down sign stays down: an empty text is what the desk's sign says now.
+      this.plan.labels[deskId] = { text: '', color: signColor(color ?? old.color), by, at: Date.now() };
       this.save();
       return { old };
     }

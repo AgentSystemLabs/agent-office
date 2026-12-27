@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FloorPlanStore } from '../src/server/floorplan.js';
-import { MAX_LABEL, SIGN_COLORS, cleanLabel, cleanPlan } from '../src/shared/floorplan.js';
+import { DEFAULT_LABELS, MAX_LABEL, SIGN_COLORS, cleanLabel, cleanPlan } from '../src/shared/floorplan.js';
 import { BEANBAGS, DESKS, WING, WING_DESKS, beanbagsOut, builtDesks, nextFreeSeat } from '../src/shared/layout.js';
 
 function withDir(fn: (dir: string) => void) {
@@ -20,7 +20,8 @@ test('signs go up over desks, get changed and come down, and stay across restart
   withDir((dir) => {
     const plan = new FloorPlanStore(dir);
     const hung = plan.label('desk-3', '  Code   cleanup ', SIGN_COLORS[4].color, 'Ada');
-    assert.ok(typeof hung !== 'string' && hung.label && !hung.old);
+    // The desk came with its own sign, Front/Back/Lib/Other in turn.
+    assert.ok(typeof hung !== 'string' && hung.label && hung.old?.text === 'Lib');
     assert.deepEqual({ ...plan.state().labels['desk-3'], at: 0 }, { text: 'Code cleanup', color: SIGN_COLORS[4].color, by: 'Ada', at: 0 });
     // A color that isn't one of the signs' is the first one.
     const changed = plan.label('desk-3', 'Operations', '#123456', 'Bo');
@@ -30,9 +31,26 @@ test('signs go up over desks, get changed and come down, and stay across restart
     assert.equal(new FloorPlanStore(dir).state().labels['desk-3'].text, 'Operations');
     const down = plan.label('desk-3', '', undefined, 'Bo');
     assert.ok(typeof down !== 'string' && !down.label && down.old?.text === 'Operations');
-    assert.deepEqual(new FloorPlanStore(dir).state().labels, {});
+    // A sign taken down stays down, across a restart too.
+    assert.equal(new FloorPlanStore(dir).state().labels['desk-3'].text, '');
     // Taking down a sign that isn't there does nothing.
     assert.deepEqual(plan.label('desk-3', ' ', undefined, 'Bo'), {});
+  });
+});
+
+test('every desk starts out with a sign: Front, Back, Lib, Other in turn', () => {
+  withDir((dir) => {
+    const plan = new FloorPlanStore(dir);
+    const labels = plan.state().labels;
+    assert.deepEqual(DEFAULT_LABELS.map((d) => d.text), ['Front', 'Back', 'Lib', 'Other']);
+    for (const d of [...DESKS, ...WING_DESKS]) assert.ok(labels[d.id], `${d.id} has a sign`);
+    assert.deepEqual({ text: labels['desk-1'].text, color: labels['desk-1'].color, by: labels['desk-1'].by }, { text: 'Front', color: DEFAULT_LABELS[0].color, by: '' });
+    assert.equal(labels['desk-2'].text, 'Back');
+    assert.equal(labels['desk-3'].text, 'Lib');
+    assert.equal(labels['desk-4'].text, 'Other');
+    assert.equal(labels['desk-5'].text, 'Front');
+    assert.equal(labels[WING_DESKS[0].id].text, DEFAULT_LABELS[DESKS.length % DEFAULT_LABELS.length].text);
+    assert.equal(plan.label('desk-2', 'Payments', undefined, 'Ada').old?.text, 'Back');
   });
 });
 
@@ -75,8 +93,13 @@ test('a broken or tampered plan file comes back as what is valid of it', () => {
     writeFileSync(path.join(dir, 'floorplan.json'), JSON.stringify({ wing: 99, labels: { 'desk-1': { text: 'Ops', color: 'red' }, 'beanbag-2': { text: 'x' }, 'desk-2': { text: '   ' } } }));
     const plan = new FloorPlanStore(dir).state();
     assert.equal(plan.wing, WING.rows);
-    assert.deepEqual(Object.keys(plan.labels), ['desk-1']);
+    assert.equal(plan.labels['desk-1'].text, 'Ops');
     assert.equal(plan.labels['desk-1'].color, SIGN_COLORS[0].color);
+    // A blank text is a sign that was taken down, and it stays down.
+    assert.equal(plan.labels['desk-2'].text, '');
+    // Every other desk falls back to the one it starts out with.
+    assert.equal(plan.labels['desk-3'].text, DEFAULT_LABELS[2].text);
+    assert.equal(plan.labels['beanbag-2'], undefined);
     writeFileSync(path.join(dir, 'floorplan.json'), '{nope');
     assert.deepEqual(new FloorPlanStore(dir).state(), cleanPlan(undefined));
     assert.ok(readFileSync(path.join(dir, 'floorplan.json'), 'utf8'));

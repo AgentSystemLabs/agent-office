@@ -8,6 +8,7 @@ export interface DeskLabel {
   text: string;
   /** One of SIGN_COLORS. */
   color: string;
+  /** Who hung it; empty when it's one the desk came with. */
   by: string;
   at: number;
 }
@@ -38,8 +39,22 @@ export const SIGN_COLORS = [
 /** A few to start from, in the label window. */
 export const LABEL_IDEAS = ['Operations', 'Code cleanup', 'Frontend', 'Backend', 'Bug fixes', 'Docs', 'Infra', 'Research'];
 
+/** The signs every desk starts out with, in turn: Front, Back, Lib, Other. */
+export const DEFAULT_LABELS = [
+  { text: 'Front', color: '#118ab2' },
+  { text: 'Back', color: '#9b5de5' },
+  { text: 'Lib', color: '#06d6a0' },
+  { text: 'Other', color: '#f78c6b' },
+] as const;
+
 /** Desks that can have a sign: the room's and the back office's, not the bean bags, kiosks or meeting chairs. */
 const LABELABLE = new Set([...DESKS, ...WING_DESKS].map((d) => d.id));
+
+/** The sign a desk starts out with: DEFAULT_LABELS in turn along the desks, Front, Back, Lib, Other. */
+export function defaultLabel(deskId: string): { text: string; color: string } {
+  const order = [...DESKS, ...WING_DESKS].findIndex((d) => d.id === deskId);
+  return DEFAULT_LABELS[(order < 0 ? 0 : order) % DEFAULT_LABELS.length];
+}
 
 export function canLabel(deskId: string): boolean {
   return LABELABLE.has(deskId);
@@ -65,15 +80,18 @@ export function signInk(color: string): string {
 /** A plan read back from disk (or anywhere else it can't be trusted): what's valid of it. */
 export function cleanPlan(raw: unknown): FloorPlan {
   const r = raw && typeof raw === 'object' ? (raw as Partial<Record<keyof FloorPlan, unknown>>) : {};
+  const stored = r.labels && typeof r.labels === 'object' ? (r.labels as Record<string, unknown>) : {};
   const labels: Record<string, DeskLabel> = {};
-  if (r.labels && typeof r.labels === 'object') {
-    for (const [id, l] of Object.entries(r.labels as Record<string, unknown>)) {
-      if (!canLabel(id) || !l || typeof l !== 'object') continue;
-      const s = l as Partial<Record<keyof DeskLabel, unknown>>;
-      const text = cleanLabel(s.text);
-      if (!text) continue;
-      labels[id] = { text, color: signColor(s.color), by: typeof s.by === 'string' ? s.by : '?', at: typeof s.at === 'number' ? s.at : 0 };
+  for (const id of LABELABLE) {
+    const l = stored[id];
+    const s = l && typeof l === 'object' ? (l as Partial<Record<keyof DeskLabel, unknown>>) : undefined;
+    if (s && typeof s.text === 'string') {
+      // An entry with no text is a sign that was taken down: it stays down.
+      labels[id] = { text: cleanLabel(s.text), color: signColor(s.color), by: typeof s.by === 'string' ? s.by : '?', at: typeof s.at === 'number' ? s.at : 0 };
+      continue;
     }
+    const d = defaultLabel(id);
+    labels[id] = { text: d.text, color: d.color, by: '', at: 0 };
   }
   return { wing: wingLevel(r.wing), labels };
 }

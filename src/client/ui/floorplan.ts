@@ -18,7 +18,9 @@ function lastColor(): string {
 export function openDeskLabel(net: Net, deskId: string) {
   const desk = DESK_BY_ID.get(deskId);
   if (!desk) return;
-  const old = store.floorPlan.labels[deskId];
+  // Every desk comes with a sign (Front, Back, Lib, Other); one with no text is one taken down.
+  const current = store.floorPlan.labels[deskId];
+  const old = current?.text ? current : undefined;
   let color = old?.color ?? lastColor();
   const input = h('input', { type: 'text', maxlength: MAX_LABEL, placeholder: 'Operations', 'aria-label': 'Sign', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   input.value = old?.text ?? '';
