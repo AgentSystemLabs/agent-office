@@ -1,0 +1,48 @@
+import { listen, speechSupport, type Listening } from '../ui/speech';
+
+export function voiceInput(notice: (msg: string) => void, paste: (text: string) => void) {
+  let current: Listening | undefined,
+    permitted = false;
+  const draft = document.getElementById('draft') as HTMLTextAreaElement;
+  for (const id of ['speakDraft', 'speakTerm']) {
+    const button = document.getElementById(id)!;
+    button.onclick = () => {
+      if (current) {
+        current.stop();
+        return;
+      }
+      if (speechSupport() !== 'ok') {
+        notice('此浏览器暂不支持语音输入，可直接使用键盘。');
+        return;
+      }
+      if (
+        !permitted &&
+        !confirm('语音识别由浏览器提供，音频可能发送给浏览器服务商。只填入文字，由你确认发送。开始听写？')
+      )
+        return;
+      permitted = true;
+      let done = false;
+      button.textContent = '停止听写';
+      const listening = listen(
+        {
+          interim() {},
+          said(text) {
+            const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
+            if (!clean) return;
+            if (id === 'speakDraft') draft.value += clean;
+            else paste(clean);
+          },
+          end(problem) {
+            done = true;
+            current = undefined;
+            button.textContent = '语音输入';
+            if (problem) notice('语音识别中断，请检查麦克风和浏览器权限。');
+          },
+        },
+        { lang: 'zh-CN' },
+      );
+      if (!done) current = listening;
+    };
+  }
+  return { cancel: () => current?.abort() };
+}

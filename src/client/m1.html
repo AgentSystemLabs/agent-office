@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Office · 桌面会话 M1.5</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2236'/%3E%3Cpath d='M5 24 14 7h4l9 17h-5l-6-12-6 12' fill='%23ff9069'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <canvas id="world" tabindex="-1" aria-label="第一人称办公室"></canvas>
+    <header class="bar">
+      <div class="project glass">
+        <b class="number" id="roomNumber">01</b>
+        <div><span class="eyebrow" id="overview">AGENT OFFICE</span><strong id="name">项目办公室</strong></div>
+      </div>
+      <nav class="glass">
+        <span id="connection"><i></i><span id="led">正在连接</span></span>
+        <button id="list">
+          <svg viewBox="0 0 24 24"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z" /></svg
+          ><span id="count">项目与工位</span>
+          <kbd>Tab</kbd>
+        </button>
+        <button id="full" aria-label="切换全屏" title="切换全屏">
+          <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" /></svg>
+        </button>
+      </nav>
+    </header>
+    <span id="aim" aria-hidden="true"></span>
+    <div class="bottom">
+      <button class="focus" id="action">进入办公室</button>
+      <footer class="glass">
+        <span><kbd>W A S D</kbd> 行走</span><span>鼠标 转向</span><span><kbd>E</kbd> 打开会话</span
+        ><span><kbd>Esc</kbd> 返回</span>
+      </footer>
+    </div>
+    <dialog id="directory">
+      <div class="top">
+        <div>
+          <span class="eyebrow" id="summary">DIRECTORY</span>
+          <h2>项目与工位</h2>
+        </div>
+        <button class="close" aria-label="关闭">×</button>
+      </div>
+      <div id="rooms"></div>
+      <small>沿走廊进入任意房间。空工位可以启动独立会话。</small>
+      <p id="scan" role="status" hidden></p>
+      <div id="local"></div>
+      <div class="section">
+        <h3>会话与工位</h3>
+        <small>选择工位进入会话</small>
+      </div>
+      <p id="lost" role="status" hidden>看板连接已断开。请重新粘贴本项目的有效授权链接。</p>
+      <div id="team"></div>
+      <details id="manual">
+        <summary>手动查看本项目的其他看板</summary>
+        <form id="attach">
+          <input
+            id="board"
+            type="password"
+            autocomplete="off"
+            aria-label="本机实时看板链接"
+            placeholder="粘贴本项目的 Swarm 实时看板链接"
+          /><button>关联看板</button><button type="button" id="detach" hidden>解除</button>
+        </form>
+      </details>
+      <div class="end"><button id="home">回到走廊</button><small>点击工位，直接走到电脑旁</small></div>
+    </dialog>
+    <dialog id="desk">
+      <div class="top">
+        <div>
+          <span id="label" class="eyebrow"></span>
+          <h2 id="title"></h2>
+        </div>
+        <button class="close" aria-label="交还并关闭">×</button>
+      </div>
+      <div class="toolbar" id="controls">
+        <select id="provider" aria-label="选择 Agent">
+          <option value="codex">Codex</option>
+          <option value="agy">Antigravity</option>
+        </select>
+        <button id="launch" class="primary">启动 Agent</button>
+        <button id="hooks">启用项目 Hooks</button>
+        <button id="speakTerm">语音输入</button>
+        <button id="interrupt">打断 · Ctrl+C</button>
+        <button id="stop">结束进程</button>
+        <button id="esc">发送 Esc</button>
+        <button id="take">接管输入</button>
+      </div>
+      <div id="term" tabindex="-1"></div>
+      <section id="threadPanel" hidden>
+        <div class="toolbar">
+          <button id="messagesTab">会话</button>
+          <button id="workTab">工作记录</button>
+          <button id="original">打开 Codex 原会话 ↗</button>
+        </div>
+        <div id="chat" tabindex="0">
+          <button id="earlier">加载更早消息</button>
+          <div id="messages"></div>
+        </div>
+        <div class="toolbar" id="draftBar">
+          <textarea id="draft" rows="2" aria-label="干预指令" placeholder="写下调整要求，复制后到原会话粘贴发送"></textarea>
+          <button id="speakDraft">语音输入</button>
+          <button id="copyDraft">复制指令</button>
+        </div>
+      </section>
+      <div class="section" id="activityBar" hidden>
+        <h3 id="activityCount">工作记录</h3>
+        <select id="filterSteps" aria-label="筛选工作记录">
+          <option value="">全部记录</option>
+          <option value="task">任务分工</option>
+          <option value="progress">进展回复</option>
+          <option value="file">涉及文件</option>
+          <option value="tool">工具操作</option>
+          <option value="result">执行结果</option>
+        </select>
+      </div>
+      <div id="timeline" hidden tabindex="0" aria-label="工作详情"></div>
+      <div id="detail"></div>
+      <div class="end"><span id="hint"></span><button class="close">返回办公室　Esc</button></div>
+    </dialog>
+    <div id="loading">
+      <span class="eyebrow">AGENT OFFICE　/　01</span>
+      <h1>正在打开项目房间</h1>
+      <p id="info">连接本机办公室服务…</p>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/m1/office.ts"></script>
+  </body>
+</html>

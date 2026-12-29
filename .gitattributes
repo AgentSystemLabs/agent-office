@@ -1,3 +1,7 @@
 # The deploy scripts run under bash, and provision.sh is piped to a Linux server: CRLF breaks both
 # (Git for Windows checks text files out with CRLF by default).
 *.sh text eol=lf
+
+# Map tests compare the serialized files and fenced examples with LF verbatim.
+docs/maps.md text eol=lf
+docs/maps/*.json text eol=lf

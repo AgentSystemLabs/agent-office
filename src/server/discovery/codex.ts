@@ -1,0 +1,344 @@
+import { createHash } from 'node:crypto';
+import { constants, lstatSync, type Stats } from 'node:fs';
+import { open, realpath, type FileHandle } from 'node:fs/promises';
+import path from 'node:path';
+import type { Activity, Conversation, WorkStep } from '../../shared/m1.js';
+import { safeDetail, safeMessage, safeProse } from '../m1/detail.js';
+
+const recent = 300_000;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const key = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
+
+function localPath(value: unknown) {
+  if (typeof value !== 'string' || /[\x00-\x1f]/.test(value)) return '';
+  // Windows stores some paths with the extended-length drive prefix.
+  const file = value.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
+  if (!path.isAbsolute(file) || /^[\\/]{2}/.test(file)) return '';
+  if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(file)) return '';
+  return path.normalize(file);
+}
+
+// Windows can leave mtime unchanged while a rollout is open. The thread index
+// includes resumed sessions even when their original date folder is years old.
+async function candidates(home: string) {
+  const file = path.join(home, 'state_5.sqlite');
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const cwd = db.prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='cwd'").get() ? 'cwd' : 'NULL';
+    return db.prepare(
+      "SELECT id, rollout_path, " + cwd + " AS cwd FROM threads WHERE archived=0 AND originator='Codex Desktop' " +
+      'AND updated_at>=? ORDER BY updated_at DESC LIMIT 128',
+    ).all(Math.floor((Date.now() - recent) / 1000));
+  } finally {
+    db.close();
+  }
+}
+
+function tool(name: unknown) {
+  switch (name) {
+    case 'exec': case 'js': return '执行代码';
+    case 'exec_command': case 'shell': case 'shell_command': return '终端';
+    case 'apply_patch': case 'edit_file': case 'write_file': return '编辑文件';
+    case 'read_file': return '读取文件';
+    case 'view_image': return '查看图片';
+    case 'web__run': case 'search_web': return '查询资料';
+    case 'mcp__swarm__board': case 'mcp__swarm__panel': return '查询团队看板';
+    case 'mcp__swarm__work': return '更新团队任务';
+    case 'mcp__swarm__post': case 'send_message': return '发送团队消息';
+    case 'spawn_agent': case 'followup_task': return '成员协作';
+    case 'mcp__cua_repl__js': case 'mcp__cua_driver__get_screenshot': return '浏览器检查';
+    case 'wait': case 'wait_agent': case 'write_stdin': return '等待结果';
+    default: return '其他工具';
+  }
+}
+
+function callName(p: Record<string, unknown>) {
+  if (p.name !== 'exec' || typeof p.input !== 'string') return p.name;
+  // The desktop can wrap tools in exec. Match only explicit tool invocations, never evaluate the wrapper.
+  return /\btools\.([a-z_][a-z0-9_]{0,63})\s*\(/.exec(p.input)?.[1] ?? p.name;
+}
+
+function commandLabel(command: unknown) {
+  if (Array.isArray(command) && command.every(arg => typeof arg === 'string')) {
+    const flag = command.findIndex(arg => /^(?:-c|-lc|-command)$/i.test(arg));
+    command = flag >= 0 ? command[flag + 1] : command.slice(0, 3).join(' ');
+  }
+  if (typeof command !== 'string') return;
+  // Only fixed operation names can leave the adapter, never a command or its arguments.
+  return /^\s*((?:npm|pnpm|yarn) (?:run (?:build|typecheck|test|lint|dev)|test|install|ci)|git (?:status|diff|log|fetch|show)|node --test)(?=\s|$|[;&|])/.exec(command)?.[1];
+}
+
+function filename(value: unknown) {
+  if (typeof value !== 'string') return;
+  const name = path.win32.basename(value.trim());
+  if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,95}\.(?:[cm]?[jt]sx?|vue|css|scss|html|json|md|txt|ya?ml|toml|py|go|rs|java|sh|ps1|cmd|sql|svg|png)$/iu.test(name)) return;
+  if (!/password|secret|token|credential|api[_-]?key|cookie/i.test(name)) return name;
+}
+
+function object(value: unknown) {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return; }
+  }
+  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+}
+
+function result(payload: Record<string, unknown>) {
+  const output = object(payload.output);
+  const header = typeof payload.output === 'string' &&
+    /^(?:(?:Chunk ID|Wall time): [^\n]*\n){0,2}Process exited with code (-?\d{1,10})(?:\r?\n|$)/.exec(payload.output);
+  const code = payload.exit_code ?? output?.exit_code ?? object(output?.metadata)?.exit_code ?? (header && Number(header[1]));
+  if (typeof code === 'number' && Number.isInteger(code) && Math.abs(code) <= 0xffffffff)
+    return (code === 0 ? '成功' : '失败') + ' · 退出码 ' + code;
+  const success = payload.success ?? output?.success;
+  if (typeof success === 'boolean') return success ? '执行成功' : '执行失败';
+}
+
+function visibleToUser(p: Record<string, unknown>) {
+  return !p.hidden && !p.internal && (p.role == null || p.role === 'assistant') &&
+    (p.phase == null || p.phase === 'commentary' || p.phase === 'final_answer') &&
+    (p.channel == null || p.channel === 'commentary' || p.channel === 'final') &&
+    (p.recipient == null || p.recipient === 'all');
+}
+
+function publicReply(p: Record<string, unknown>) {
+  if (p.type !== 'message' || p.role !== 'assistant' || !p.phase || !visibleToUser(p) || !Array.isArray(p.content)) return;
+  return p.content.filter(part => part?.type === 'output_text' && visibleToUser(part) && typeof part.text === 'string')
+    .map(part => part.text).join('\n');
+}
+
+function workSteps(lines: string[]) {
+  const steps: WorkStep[] = [];
+  let report: { at: number; live: boolean; status: string; label: string } | undefined;
+  const now = Date.now();
+  for (const line of lines) {
+    if (steps.length >= 12) break;
+    const visible = /"phase"\s*:\s*"(?:commentary|final_answer)"/.test(line) && /"role"\s*:\s*"assistant"/.test(line);
+    if (!visible && !/"type"\s*:\s*"(?:task_started|task_complete|turn_aborted|exec_command_end|patch_apply_end|(?:function|custom_tool)_call(?:_output)?)"/.test(line)) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const p = row?.payload;
+    if (!p) continue;
+    if (row.type === 'event_msg' && (p.type === 'task_started' || (steps.length && (p.type === 'task_complete' || p.type === 'turn_aborted')))) break;
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
+    if (!Number.isFinite(at) || at > now || now - at > recent) continue;
+    const add = (kind: WorkStep['kind'], value: unknown) => {
+      const text = safeDetail(value);
+      if (text && steps.length < 12) steps.push({ at, kind, text });
+    };
+    if (row.type === 'response_item' && p.type === 'message') {
+      const text = safeProse(publicReply(p));
+      if (text) {
+        const live = p.phase === 'commentary';
+        report ??= { at, live, status: live ? '处理中' : '已响应', label: live ? '更新进度' : '已回复' };
+        add(live ? 'progress' : 'result', text);
+      }
+    } else if (row.type === 'event_msg' && (p.type === 'exec_command_end' || p.type === 'patch_apply_end')) {
+      add('result', result(p));
+      if (p.type === 'exec_command_end') add('tool', commandLabel(p.command));
+      if (p.type === 'patch_apply_end') for (const file of Object.keys(p.changes ?? {}).slice(0, 4)) add('file', filename(file));
+    } else if (row.type === 'response_item' && (p.type === 'function_call_output' || p.type === 'custom_tool_call_output')) {
+      add('result', result(p));
+    } else if (row.type === 'response_item' && (p.type === 'function_call' || p.type === 'custom_tool_call')) {
+      const args = object(p.arguments) ?? object(p.input);
+      const name = callName(p);
+      const wrapper = p.name === 'exec' && typeof p.input === 'string' ? p.input : '';
+      const wrapped = /\btools\.exec_command\(\s*\{\s*["']?cmd["']?\s*:\s*["'\x60]([^"'\x60\r\n]{1,120})/.exec(wrapper);
+      const shell = ['exec_command', 'shell', 'shell_command'].includes(p.name);
+      add('tool', commandLabel(shell ? args?.cmd ?? args?.command : wrapped?.[1]) ?? tool(name));
+      if (['read_file', 'edit_file', 'write_file'].includes(p.name)) add('file', filename(args?.path ?? args?.file_path));
+      if (name === 'apply_patch') {
+        const patch = args?.patch ?? p.input;
+        if (typeof patch === 'string') for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) {
+          add('file', filename(match[1]));
+          if (steps.length === 12) break;
+        }
+      }
+    }
+  }
+  return { steps: steps.sort((a, b) => b.at - a.at), report };
+}
+
+function turnFolder(lines: string[]) {
+  for (const line of lines) {
+    if (!line.includes('"turn_context"')) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (row?.type === 'turn_context' && typeof row.payload?.cwd === 'string') return localPath(row.payload.cwd);
+  }
+}
+
+function latest(lines: string[]) {
+  let output: { at: number; callId: string } | undefined;
+  for (const line of lines) {
+    if (!/"type"\s*:\s*"(?:task_started|task_complete|turn_aborted|(?:function|custom_tool)_call(?:_output)?)"/.test(line)) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
+    if (!Number.isFinite(at)) return;
+    const kind = row.payload?.type;
+    if (row.type === 'event_msg') {
+      if (kind === 'task_complete') return { at, status: '本轮结束', live: false };
+      if (kind === 'turn_aborted') return { at, status: '已中断', live: false };
+      if (kind === 'task_started') return { at, status: '处理中', live: true };
+    } else if (row.type === 'response_item') {
+      // Pair the output before reporting activity. A late result after an abort
+      // must not restart the task or pick up a tool from another turn.
+      if (kind === 'function_call' || kind === 'custom_tool_call') {
+        if (output && output.callId !== row.payload.call_id) continue;
+        return { at: output?.at ?? at, status: output ? '工具返回' : '执行工具', live: true, label: tool(callName(row.payload)) };
+      }
+      if (!output && (kind === 'function_call_output' || kind === 'custom_tool_call_output') &&
+          typeof row.payload.call_id === 'string') output = { at, callId: row.payload.call_id };
+    }
+  }
+}
+
+type Cached = { stat: Stats; item: Activity };
+
+async function withRollout<T>(home: string, file: string, id: string, visit: (fd: FileHandle, stat: Stats) => Promise<T>) {
+  const rel = path.relative(home, file);
+  if (!/^sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/]rollout-[\w-]+\.jsonl$/.test(rel) ||
+      !rel.endsWith('-' + id + '.jsonl') || path.relative(file, await realpath(file))) return;
+  const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await fd.stat();
+    if (stat.isFile()) return await visit(fd, stat);
+  } finally {
+    await fd.close();
+  }
+}
+
+async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached?: Cached): Promise<Cached | undefined> {
+  const same = cached && cached.stat.dev === stat.dev && cached.stat.ino === stat.ino;
+  if (same && cached.stat.size === stat.size && cached.stat.mtimeMs === stat.mtimeMs) return cached;
+  const previous = same && cached.stat.size < stat.size ? cached.item : undefined;
+  const head = Buffer.alloc(Math.min(stat.size, 256 * 1024));
+  const { bytesRead } = await fd.read(head, 0, head.length, 0);
+  const end = head.subarray(0, bytesRead).indexOf(10);
+  if (end < 0) return;
+  const meta = JSON.parse(head.toString('utf8', 0, end));
+  if (meta?.type !== 'session_meta' || meta.payload?.id !== id) return;
+  const parent = meta.payload.source?.subagent?.thread_spawn?.parent_thread_id;
+  const child = typeof parent === 'string' && uuid.test(parent) && parent !== id;
+  const root = 'codex-' + key(child ? parent : id);
+  const publicId = child ? root + '-' + key(id) : root;
+  const start = Math.max(0, stat.size - 512 * 1024);
+  const tail = bytesRead === stat.size ? head : Buffer.alloc(stat.size - start);
+  const size = tail === head ? bytesRead : (await fd.read(tail, 0, tail.length, start)).bytesRead;
+  // Ignore partial records. Only public excerpts and fixed labels enter the snapshot.
+  const lines = tail.toString('utf8', 0, size).split('\n').slice(start ? 1 : 0, -1).reverse();
+  const { steps, report } = workSteps(lines);
+  const signal = latest(lines);
+  // A delayed public update must never reactivate a completed or interrupted turn.
+  const event = report && (!signal || (signal.live && report.at > signal.at)) ? report : signal;
+  if (!event) {
+    // A single large tool result can fill the tail. Preserve only the last observed time.
+    if (!start || !previous) return;
+    return { stat, item: { ...previous, status: '近期活动', detail: 'Codex 桌面 · 暂无新记录', live: false } };
+  }
+  const project = turnFolder(lines) ?? previous?.project ?? (cwd || localPath(meta.payload.cwd));
+  return { stat, item: {
+    id: publicId, root, thread: id, project, provider: 'codex', source: 'codex',
+    name: (child ? '子成员' : 'Codex') + ' · ' + publicId.slice(-6),
+    detail: 'Codex 桌面 · ' + (event.label ?? event.status),
+    status: event.status, at: event.at, live: event.live, steps,
+  } };
+}
+
+export function createSource(home: string): () => Promise<Activity[]> {
+  let cache = new Map<string, Cached>();
+  return async () => {
+    const next = new Map<string, Cached>();
+    const items: Activity[] = [];
+    for (const { id, rollout_path, cwd } of await candidates(home)) {
+      const file = localPath(rollout_path);
+      if (!file || typeof id !== 'string' || !uuid.test(id)) continue;
+      // A file may be archived, replaced or mid-write between the query and the read.
+      const row = await withRollout(home, file, id, (fd, stat) =>
+        read(fd, stat, id, localPath(cwd), cache.get(file))).catch(() => undefined);
+      if (!row) continue;
+      const age = Date.now() - row.item.at;
+      if (age < 0 || age > recent) continue;
+      next.set(file, row);
+      const item = { ...row.item };
+      if (item.live && age > 90_000) {
+        item.live = false;
+        item.status = '近期活动';
+        item.detail = '上次记录 · ' + item.detail;
+      }
+      items.push(item);
+    }
+    cache = next;
+    return items;
+  };
+}
+
+type Message = Conversation['messages'][number];
+const injected = /#\s*AGENTS\.md instructions|#\s*Context from my IDE setup|^\s*Message Type:\s*(?:NEW_TASK|MESSAGE|FINAL_ANSWER)/im;
+const wrapper = /<\s*\/?(?:instructions|environment_context|permissions|collaboration_mode|turn_aborted|subagent_notification|user_shell_command|command[-_]\w+|local-command-[\w-]+|system(?:[-_]\w+)?|developer(?:_message)?|multi_agent_\w+|injected_context|tool_result|bash-(?:input|stdout|stderr))\b/i;
+
+function message(line: string): Message | undefined {
+  // The model-facing user role also contains context injection and tool wrappers.
+  // Only the separate user_message UI event is evidence of human input.
+  if (!/"type"\s*:\s*"user_message"|"phase"\s*:\s*"(?:commentary|final_answer)"/.test(line)) return;
+  let row;
+  try { row = JSON.parse(line); } catch { return; }
+  const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
+  const p = row?.payload;
+  if (!p || p.hidden || p.internal || !Number.isFinite(at) || at <= 0 || at > Date.now()) return;
+  const user = row.type === 'event_msg' && p.type === 'user_message' &&
+    !p.synthetic && !p.recipient && (p.channel == null || p.channel === 'user') &&
+    (p.role == null || p.role === 'user') && (p.source == null || p.source === 'user');
+  const body = user ? p.message : row.type === 'response_item' ? publicReply(p) : undefined;
+  if (typeof body !== 'string' || injected.test(body) || wrapper.test(body)) return;
+  const text = safeMessage(body);
+  if (text) return { at, role: user ? 'user' : 'assistant', text };
+}
+
+async function page(fd: FileHandle, end: number): Promise<Conversation> {
+  const start = Math.max(0, end - 1024 * 1024);
+  const bytes = Buffer.alloc(end - start);
+  if ((await fd.read(bytes, 0, bytes.length, start)).bytesRead !== bytes.length) return { messages: [] };
+  const messages: Message[] = [];
+  let before = start, length = 0;
+  for (let stop = bytes.lastIndexOf(10); stop >= 0;) {
+    const begin = stop ? bytes.lastIndexOf(10, stop - 1) + 1 : 0;
+    if (!begin && start) {
+      // Retry the split line on the preceding page. For an oversized record
+      // still make forward progress past the fragment, without parsing it.
+      if (stop + 1 < bytes.length) before = start + stop + 1;
+      break;
+    }
+    const item = message(bytes.toString('utf8', begin, stop));
+    if (item) {
+      messages.push(item);
+      length += item.text.length;
+    }
+    if (messages.length === 40 || length >= 64 * 1024) {
+      before = start + begin;
+      break;
+    }
+    stop = begin - 1;
+  }
+  messages.reverse().sort((a, b) => a.at - b.at);
+  return before ? { messages, before } : { messages };
+}
+
+export async function conversation(home: string, thread: string, before?: number): Promise<Conversation> {
+  if (typeof thread !== 'string' || !uuid.test(thread) ||
+      (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))) return { messages: [] };
+  const row = (await candidates(home)).find(candidate => candidate.id === thread);
+  const file = localPath(row?.rollout_path);
+  if (!file) return { messages: [] };
+  // Recheck discovery eligibility and read from that same open handle. Never
+  // trust a browser-supplied path, an old thread index entry or a stale cursor.
+  const result = await withRollout(home, file, thread, async (fd, stat) => {
+    if (before !== undefined && before > stat.size) return;
+    const current = await read(fd, stat, thread, localPath(row?.cwd));
+    if (!current || current.item.at > Date.now() || Date.now() - current.item.at > recent) return;
+    return page(fd, before ?? stat.size);
+  }).catch(() => undefined);
+  return result ?? { messages: [] };
+}

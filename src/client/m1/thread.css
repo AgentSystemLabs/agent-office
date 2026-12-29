@@ -1,0 +1,73 @@
+#chat {
+  max-height: min(48dvh, 560px);
+  overflow: auto;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: #071424;
+  overflow-wrap: anywhere;
+}
+#chat article {
+  margin: 12px 0;
+  padding: 12px 18px;
+  border-left: 2px solid #7fe6cb;
+}
+#chat article.user {
+  border-color: #8ebaff;
+  background: #122b49;
+  border-radius: 4px 10px 10px 4px;
+}
+#chat article b {
+  font:
+    13px Consolas,
+    sans-serif;
+  color: #7fe6cb;
+}
+#chat article.user b {
+  color: #93beff;
+}
+#chat article p {
+  white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.65;
+  margin-top: 8px;
+}
+#threadPanel [aria-pressed='true'] {
+  color: #8ff3d4;
+  border-color: #6bbba9;
+}
+#original {
+  margin-left: auto;
+}
+#draft {
+  flex: 1;
+  min-width: 120px;
+  resize: vertical;
+  background: #081627;
+  border: 1px solid var(--line);
+  color: inherit;
+  border-radius: 9px;
+  font: inherit;
+  padding: 10px 14px;
+}
+#desk.chatMode :is(#activityBar, #timeline) {
+  display: none;
+}
+#desk.chatMode #detail {
+  max-height: 42px;
+  overflow: auto;
+}
+#desk .top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #102036;
+}
+#earlier {
+  display: block;
+  margin: 0 auto;
+}
+#rooms small {
+  display: block;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}

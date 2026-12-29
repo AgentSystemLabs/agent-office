@@ -1,0 +1,8 @@
+.room-picker {
+  margin-top: 14px;
+}
+.room-picker select {
+  width: 100%;
+  border-color: var(--line);
+  text-overflow: ellipsis;
+}

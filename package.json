@@ -21,6 +21,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "start": "node bin/agent-office.js",
+    "office": "node bin/agent-office.js --m1",
+    "test:m1": "node --import tsx --import=#tests/css --test tests/*m1*.test.*",
     "prepare": "npm run build"
   },
   "engines": {

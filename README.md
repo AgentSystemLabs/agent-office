@@ -1,3 +1,13 @@
+## Windows 项目办公室 · M1.5
+
+双击 [启动办公室.cmd](启动办公室.cmd) 进入本机 3D 办公室。使用 Node.js 24，默认端口 4619。网页自动按项目归组 Codex 与 Antigravity 桌面版的近期活动和可识别的 Swarm 成员。沿走廊走进各个房间，或按 **Tab** 直达。靠近工位按 **E** 查看对话和工作记录，按类别筛选任务、进展、文件、操作和结果。
+
+每台空电脑可独立启动所在项目的 Codex 或 Antigravity 终端，支持实时画面、键盘、语音听写和主动打断。外部会话只读，干预指令由你复制到原桌面发送。按 **Esc** 交还键盘，任务继续运行。打开网页会显示这台电脑上同一用户的跨项目活动，请留意共享屏幕时的隐私。
+
+[操作与验证指南](docs/m1.md) · [使用示例数据的运行画面](docs/m1-preview.png) · [成员工作记录示例](docs/m15-detail.png) · [项目 Hooks 与只读看板](src/server/m1/events/README.md)
+
+下方为上游 Agent Office 的原版说明。新版入口使用 `npm run office`，原版保留 `npm start`。
+
 > [!WARNING]
 > **Work in progress.** Agent Office is built for one person's workflow — mine — and it changes fast as I iterate on it.
 > Expect breaking changes between releases: keys that move, screens that get redrawn, features that come and go
