@@ -362,6 +362,12 @@ test('M1.7 only the original direct Codex queue starts polling on a queued recei
   t.mock.timers.tick(120_000);
   assert.equal(el('delivery').textContent, 'queued');
   assert.equal(sent.length, 6);
+  type('请再次转达');
+  enter();
+  reply(sent[6], 'accepted');
+  t.mock.timers.tick(120_000);
+  assert.equal(el('delivery').textContent, 'accepted');
+  assert.equal(sent.length, 7);
 });
 
 test('M1.7 fetching a reply gives pagination priority and pauses away from the latest messages', (t) => {
@@ -652,8 +658,8 @@ test('M1.8 direct member dictation and keyboard target the same thread and never
   viewer.sync(relay);
   late(say);
   assert.equal(draft.value, '');
-  assert.match(el('route').textContent, /负责人转达/);
-  assert.doesNotMatch(el('route').textContent, /直达成员/);
+  assert.match(el('route').textContent, /负责人转达.*原负责人.*成员是否收到需另行核实/);
+  assert.doesNotMatch(el('route').textContent, /直达成员|排入负责人队列/);
   type('请转达');
   el('sendDraft').onclick();
   assert.equal(sent[1].target, 'owner');
@@ -735,4 +741,87 @@ test('M1.8 a returning member recognizes only new public replies and drops stale
   assert.doesNotMatch(el('delivery').textContent, /等待/);
   assert.equal(sent.length, 6);
   assert.equal(sent.filter((r) => r.type === 'intervene').length, 1);
+});
+
+test('M1.9 board posts have distinct authors and never confirm or delay a desktop reply', (t) => {
+  const { viewer, sent, el, page, type, enter, reply } = setup(t);
+  viewer.open({
+    ...row, provider: 'agy', root: 'lead', readable: true, delivery: { mode: 'sidecar', key: 'member' },
+  });
+  const post = { role: 'assistant' as const, text: '看板内容', at: Date.now() + 60_000 };
+  const author = () => el('messages').children[1].children[0].textContent;
+  page([{ ...post, board: 'member' }], undefined, 'swarm');
+  assert.match(el('historyStatus').textContent, /反重力 · 成员公开看板与会话/);
+  assert.match(author(), /^成员 · 看板发言/);
+  type('继续');
+  enter();
+  reply(sent[1], 'accepted');
+  page([{ ...post, board: 'mention' }], undefined, 'swarm');
+  assert.match(author(), /^Swarm 看板 · 提到此成员/);
+  assert.match(el('delivery').textContent, /等待/);
+  t.mock.timers.tick(3000);
+  page([{ ...post, role: 'user', board: 'mention' }, { ...post, board: 'member' }], undefined, 'swarm');
+  assert.match(author(), /^Swarm 看板 · 提到此成员/);
+  assert.match(el('delivery').textContent, /等待/);
+  t.mock.timers.tick(3000);
+  page([{ role: 'assistant', text: '实际回复', at: Date.now() }], undefined, 'swarm');
+  assert.match(el('delivery').textContent, /有新的公开回复/);
+});
+
+test('M1.9 WAV dictation targets the current draft only and drops stale selections and responses', async (t) => {
+  const { viewer, sent, el, draft, enter, reply } = setup(t);
+  const input = el('voiceFile');
+  const mic = el('localDraft');
+  input.files = [new File(['RIFF....WAVE'], 'voice.wav')];
+  stub(t, 'OfflineAudioContext', class {
+    async decodeAudioData() {
+      return { length: 1, numberOfChannels: 1, getChannelData: () => [0.5] };
+    }
+  });
+  const calls: AbortSignal[] = [];
+  let complete: () => void;
+  stub(t, 'fetch', (_url: string, { signal }: RequestInit) => {
+    calls.push(signal!);
+    return new Promise((resolve) => {
+      complete = () => resolve(Response.json({ ok: true, text: '继续\n检查' }));
+    });
+  });
+  input.onclick();
+  viewer.open({ ...row, id: 'other' });
+  await input.onchange();
+  assert.equal(calls.length, 0);
+  const member: Activity = { ...row, root: 'lead', delivery: { mode: 'steer', key: 't1', stable: 'member' } };
+  for (const cancel of [
+    viewer.close, viewer.disconnected, () => viewer.sync(), () => viewer.sync({ ...member, delivery: undefined }),
+    () => viewer.sync({ ...member, delivery: { ...member.delivery!, key: 't2' } }),
+    () => viewer.sync({ ...member, delivery: { ...member.delivery!, mode: 'relay' } }),
+  ]) {
+    viewer.sync(member);
+    viewer.open(member);
+    const pending = input.onchange();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.at(-1)!.aborted, false);
+    cancel();
+    assert.equal(calls.at(-1)!.aborted, true);
+    assert.equal(mic.disabled, input.disabled);
+    viewer.sync(member);
+    viewer.open(member);
+    complete!();
+    await pending;
+    assert.equal(draft.value, '');
+  }
+  const pending = input.onchange();
+  await new Promise((resolve) => setImmediate(resolve));
+  complete!();
+  await pending;
+  assert.equal(draft.value, '继续 检查');
+  assert.equal(sent.length, 0);
+  assert.equal(el('sendDraft').disabled, false);
+  enter();
+  assert.equal(sent[0].target, 't1');
+  assert.equal(sent[0].text, draft.value);
+  assert.equal(input.disabled, true);
+  assert.equal(mic.disabled, true);
+  reply(sent[0], 'accepted');
+  assert.equal(draft.value, '');
 });

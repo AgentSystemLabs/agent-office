@@ -323,6 +323,20 @@ export function createSource(home: string, projects?: ReadonlySet<string>): () =
   };
 }
 
+// A board hash only locates the log. Reopen it for the actual child identity and project.
+export async function linkedMember(home: string, thread: string, hash: string) {
+  if (!uuid.test(thread) || digest(thread) !== hash) return;
+  const row = (await candidates(home, 'linked')).find(r => r.id === thread);
+  const file = localPath(row?.rollout_path);
+  if (!file) return;
+  return withRollout(home, file, thread, async (fd, stat) => {
+    const entry = await read(fd, stat, thread, localPath(row?.cwd), undefined, 4 * 1024 * 1024, true);
+    if (!entry || !entry.item.project || entry.item.id === entry.item.root ||
+        entry.item.at <= 0 || entry.item.at > Date.now()) return;
+    return entry.item;
+  });
+}
+
 type Message = Conversation['messages'][number];
 const injected = /#\s*AGENTS\.md instructions|#\s*Context from my IDE setup|^\s*Message Type:\s*(?:NEW_TASK|MESSAGE|FINAL_ANSWER)/im;
 const wrapper = /<\s*\/?(?:instructions|environment_context|permissions|collaboration_mode|turn_aborted|subagent_notification|user_shell_command|command[-_]\w+|local-command-[\w-]+|system(?:[-_]\w+)?|developer(?:_message)?|multi_agent_\w+|injected_context|tool_result|bash-(?:input|stdout|stderr))\b/i;

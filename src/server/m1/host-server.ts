@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Auth } from '../auth.js';
 import { Accounts } from '../accounts.js';
-import { readBody, send } from '../http/util.js';
+import { readBody, readBytes, send } from '../http/util.js';
+import { createDictation, MAX_PCM_BYTES } from './dictation.js';
 import { findPublicDir, publicFile, serveFile } from '../http/static.js';
 import { ROOM_SLOTS, type Request, type Update } from '../../shared/m1.js';
 import { realpathSync, statSync } from 'node:fs';
@@ -23,6 +24,7 @@ export async function serveOffice(opt: {
   const { project, dataDir, instance } = opt;
   const auth = new Auth(randomBytes(32), randomBytes(16), randomBytes(32).toString('hex'), new Accounts(dataDir));
   const dir = findPublicDir();
+  const dictate = createDictation();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   let host: string;
   const server = createServer(async (req, res) => {
@@ -40,6 +42,20 @@ export async function serveOffice(opt: {
         if (!auth.useLinkKey(token)) return send(res, 401, { error: '链接已失效' });
         auth.recordSuccess('local');
         return send(res, 200, { ok: true }, { 'set-cookie': auth.cookie(req, auth.issue(), false) });
+      }
+      if (req.method === 'POST' && req.url === '/api/dictate') {
+        if (req.headers.origin !== 'http://' + host || !auth.fromRequest(req))
+          return send(res, 403, { error: '请重新登录办公室。' });
+        const size = Number(req.headers['content-length']);
+        if (req.headers['content-type'] !== 'application/octet-stream' || !Number.isSafeInteger(size) ||
+          size < 2 || size % 2 || size > MAX_PCM_BYTES) return send(res, 400, { error: '请使用 30 秒以内的有效录音。' });
+        const pcm = await readBytes(req, MAX_PCM_BYTES);
+        try {
+          const text = await dictate(pcm);
+          return send(res, 200, { ok: true, text });
+        } catch (error) {
+          return send(res, 422, { error: error instanceof Error ? error.message : '本机听写失败。' });
+        }
       }
       const pathname = new URL(req.url || '/', 'http://' + host).pathname;
       const file =

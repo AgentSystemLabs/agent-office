@@ -27,7 +27,7 @@ const feedback = {
 };
 
 export function deliveryService(
-  fresh: () => Promise<Directory>,
+  fresh: (id: string) => Promise<Directory>,
   bridge = antigravityBridge(),
   native = { inspectCodex, deliverCodex, wakeCodex },
   online: () => boolean = () => true,
@@ -284,6 +284,7 @@ export function deliveryService(
     seen.set(nonce, Date.now());
     pending.add(previous.thread);
     try {
+      let relay: Awaited<ReturnType<typeof inspectCodex>> | undefined;
       // Queueing does not go through the native turn checks. Recheck the actual receiving thread.
       if (previous.delivery.mode === 'relay' || previous.delivery.mode === 'queue') {
         const info = await native.inspectCodex(previous.thread).catch(() => undefined);
@@ -291,8 +292,9 @@ export function deliveryService(
         if (info.state === 'unloaded') probes.delete(previous.thread);
         else probes.set(previous.thread, { info, at: Date.now() });
         if (unavailable(previous.thread)) return receipt('failed', '接收方已离线或只读，未发送。');
+        if (previous.delivery.mode === 'relay' && info.direct === true) relay = info;
       }
-      const next = lookup(await fresh(), id);
+      const next = lookup(await fresh(id), id);
       if (!connected() || next?.delivery.key !== target || lookup(current, id)?.delivery.key !== target)
         return receipt('failed', '原会话或轮次已变化，未发送。');
       if (next.delivery.mode === 'hook' || next.delivery.mode === 'sidecar') {
@@ -312,6 +314,18 @@ export function deliveryService(
           receipt(state);
         });
         return receipt('queued', '等待反重力下次调用模型时取件，3 分钟后过期。不会唤醒空闲会话。');
+      }
+      if (relay && (relay.state === 'active' || relay.state === 'idle')) {
+        if (relay.state === 'active' && !relay.turn) return receipt('failed');
+        const message = next.prefix + text;
+        const state = await (
+          relay.state === 'idle'
+            ? native.wakeCodex(next.thread, message)
+            : native.deliverCodex(next.thread, message, relay.turn)
+        ).catch(() => 'unknown' as const);
+        probes.delete(next.thread);
+        if (state === 'accepted') return receipt(state, '负责人原会话已接收转达请求，尚未确认成员收到。');
+        return receipt(state);
       }
       if (next.delivery.mode === 'wake') {
         const result = await (

@@ -26,6 +26,11 @@
 #chat article.user b {
   color: #93beff;
 }
+#chat article.board,
+#chat article.board b {
+  border-color: #d7c6ff;
+  color: #d7c6ff;
+}
 #chat article p {
   white-space: pre-wrap;
   font-size: 15px;
@@ -64,8 +69,35 @@
 #sendDraft {
   padding-inline: 21px;
 }
-#speakDraft[aria-pressed='true'] {
+#draftBar [aria-pressed='true'] {
   background: #163d42;
+}
+.voiceFile {
+  position: relative;
+  padding: 7px 12px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #c3e1ff14;
+}
+.voiceFile input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.voiceFile:hover,
+.voiceFile:focus-within {
+  background: #addeff29;
+  border-color: #c9e3ff42;
+}
+.voiceFile:focus-within {
+  outline: 2px solid currentColor;
+}
+.voiceFile:has(:disabled) {
+  opacity: 0.48;
 }
 #draft {
   flex: 1;

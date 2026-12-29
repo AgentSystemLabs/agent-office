@@ -4,7 +4,12 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Activity } from '../../shared/m1.js';
-import { createSource as codex, conversation as codexMessages, linkedThreads } from '../discovery/codex.js';
+import {
+  createSource as codex,
+  conversation as codexMessages,
+  linkedThreads,
+  linkedMember,
+} from '../discovery/codex.js';
 import { codexOnline } from '../discovery/native-codex.js';
 import { createSource as agy, conversation as agyMessages } from '../discovery/agy.js';
 import { createSource as teams } from '../discovery/teams.js';
@@ -15,6 +20,7 @@ type Source = {
   name: string;
   read: () => Promise<Activity[]>;
   links?: (keys: Set<string>) => Promise<Map<string, string>>;
+  member?: (thread: string, hash: string) => Promise<Activity | undefined>;
   online?: () => Promise<boolean>;
 };
 
@@ -59,7 +65,12 @@ export function desktopSources(project = process.cwd()): Source[] {
     });
   return [
     { name: 'Codex', read: () => normalize(desktop), online: codexOnline, projects },
-    { name: 'Swarm', read: teams(home), links: (keys) => linkedThreads(home, keys) },
+    {
+      name: 'Swarm',
+      read: teams(home),
+      links: (keys) => linkedThreads(home, keys),
+      member: (thread, hash) => linkedMember(home, thread, hash),
+    },
     { name: 'Antigravity', read: () => normalize(gravity), projects },
   ];
 }
@@ -179,6 +190,28 @@ export function watchSources(sources: Source[], dataDir?: string) {
   let closed = false;
   const online = sources.find((s) => s.online)?.online;
   const links = sources.find((s) => s.links)?.links;
+  const memberLog = sources.find((s) => s.member)?.member;
+  const checkedMembers = new Map<string, Activity>();
+  function attach(dir: ReturnType<typeof directory>, id: string, child?: Activity) {
+    const member = dir.members.get(id);
+    const owner = member && dir.readers.get(member.root);
+    if (
+      !member ||
+      member.id === member.root ||
+      !child ||
+      !owner ||
+      owner.id !== owner.root ||
+      child.root !== owner.id ||
+      child.id === child.root ||
+      child.source !== 'codex' ||
+      threadKey(member) !== threadKey(child) ||
+      dir.readers.has(id)
+    )
+      return;
+    dir.readers.set(id, child);
+    const desk = dir.items.find((r) => r.id === id);
+    if (desk) desk.readable = true;
+  }
   let ready = false,
     checking = false,
     checked = 0;
@@ -187,9 +220,14 @@ export function watchSources(sources: Source[], dataDir?: string) {
     linked = 0;
   let readers = new Map<string, Activity>();
   const delivery = deliveryService(
-    async () => {
+    async (id) => {
       const rows = await Promise.all(sources.map((source) => source.read().catch(() => [])));
-      return view([], rows.flat());
+      const dir = view([], rows.flat());
+      const thread = checkedMembers.get(id)?.thread;
+      const hash = dir.members.get(id)?.thread;
+      if (memberLog && thread && hash && !dir.readers.has(id))
+        attach(dir, id, await memberLog(thread, hash).catch(() => undefined));
+      return dir;
     },
     undefined,
     undefined,
@@ -248,14 +286,22 @@ export function watchSources(sources: Source[], dataDir?: string) {
     async conversation(id: string, before?: number) {
       const row = readers.get(id);
       if (!row?.thread || closed) throw Error('该会话暂无可读取的对话。');
-      if (before === undefined) delivery.probe(row, id);
+      if (before === undefined) {
+        if (memberLog && row.source === 'swarm' && row.id !== row.root) {
+          const child = await memberLog(row.thread, createHash('sha256').update(row.thread).digest('hex')).catch(
+            () => undefined,
+          );
+          if (child && readers.get(id)?.thread === row.thread && !closed) checkedMembers.set(id, child);
+        }
+        delivery.probe(checkedMembers.get(id) ?? row, id);
+      }
       const page =
         row.provider === 'codex'
           ? await codexMessages(
               process.env.CODEX_HOME || path.join(homedir(), '.codex'),
               row.thread,
               before,
-              row.source === 'swarm' || row.codexIdle
+              row.source === 'swarm' || row.codexIdle || checkedMembers.has(id)
                 ? createHash('sha256').update(row.thread).digest('hex')
                 : undefined,
               delivery.replies(row.thread),
@@ -297,6 +343,11 @@ export function watchSources(sources: Source[], dataDir?: string) {
         available.flatMap((s) => s.rows),
       );
       refreshCodex(active, now);
+      for (const [id, child] of checkedMembers) {
+        const hash = active.members.get(id)?.thread;
+        if (!hash || known.get(hash) !== child.thread || active.readers.has(id)) checkedMembers.delete(id);
+        else attach(active, id, child);
+      }
       // An index-only match grants history for a current board member, never a new input route.
       readers = new Map(active.readers);
       const items = delivery.describe(active).map((row) => {

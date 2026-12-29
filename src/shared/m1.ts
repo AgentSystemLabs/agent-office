@@ -3,9 +3,9 @@ import type { Run } from './protocol.js';
 export type Provider = 'codex' | 'agy';
 export const ROOM_SLOTS = 512;
 export interface Conversation {
-  history?: 'desktop' | 'partial';
+  history?: 'desktop' | 'partial' | 'swarm';
   skipped?: boolean;
-  messages: { at: number; role: 'user' | 'assistant'; text: string }[];
+  messages: { at: number; role: 'user' | 'assistant'; text: string; board?: 'member' | 'mention' }[];
   before?: number;
 }
 export interface WorkStep {

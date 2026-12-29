@@ -7,6 +7,7 @@ import type { Activity, Conversation, WorkStep } from '../../shared/m1.js';
 import { safeDetail, safeMessage } from '../m1/detail.js';
 import { conversationPage } from './conversation.js';
 import { availableMembers, desktopText, type SearchText } from './agy-history.js';
+import { boardCursor, memberBoard, memberPage } from './agy-visible.js';
 
 const recent = 300_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -321,10 +322,22 @@ export async function conversation(
   if (!brain || /^[\\/]{2}/.test(brain)) return { messages: [] };
   const file = transcript(brain, thread);
   const indexed = await desktopText(dir, thread).catch(() => undefined);
+  const board = row.label === 'Swarm 子成员' && key(row.parent) === row.root &&
+    (before === undefined || before >= boardCursor)
+    ? await memberBoard(brain, row.parent, thread, readIndex).catch(() => undefined)
+    : undefined;
+  if (before !== undefined && before >= boardCursor && !board) return { messages: [] };
   const pageFrom = (full: boolean) =>
     withFile(full ? path.join(path.dirname(file), 'transcript_full.jsonl') : file, async (fd) => {
       const current = (await latest(fd, row)) ?? (await latest(fd, row, undefined, 4 * 1024 * 1024));
       if (!current || current.evidence.size >= fullCursor) return;
+      if (full && board && current.evidence.size <= 16 * 1024 * 1024) {
+        const data = await read(fd, 16 * 1024 * 1024);
+        if (data) {
+          const combined = memberPage(board, data.buf, before, line => publicMessage(line, opts?.receipts, indexed));
+          if (combined) return combined;
+        }
+      }
       const end = before === undefined ? current.evidence.size : before - (full ? fullCursor : 0);
       if (end <= 0 || end > current.evidence.size) return;
       const page = await conversationPage(fd, end, (line) => publicMessage(line, opts?.receipts, indexed));

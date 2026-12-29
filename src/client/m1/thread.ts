@@ -19,13 +19,20 @@ function waiting(receipt?: Receipt) {
 const routes = {
   queue: '排入原会话，等待处理',
   hook: '等待原会话下次调用模型时取件。' + publicReplyHint,
-  relay: '先排入负责人队列，成员是否收到需另行核实',
+  relay: '转达请求将发给原负责人，成员是否收到需另行核实',
   steer: '直接追加到原会话当前轮次',
   wake: '直接在原会话发起新一轮',
   sidecar: '通过 Sidecar 直接发送到原会话。' + publicReplyHint,
 };
 const pageLimit = 20;
-const historySources = { desktop: '反重力桌面公开索引', partial: '反重力 · 仅部分公开记录' };
+const historySources = {
+  desktop: '反重力桌面公开索引',
+  partial: '反重力 · 仅部分公开记录',
+  swarm: '反重力 · 成员公开看板与会话',
+};
+function isReply(msg: Conversation['messages'][number]) {
+  return !msg.board && msg.role === 'assistant';
+}
 function address({ id, root, provider, delivery }: Activity) {
   if (!delivery) return '';
   const { key, stable, mode } = delivery;
@@ -47,6 +54,8 @@ export function threadViewer(
     draft = el('draft') as HTMLTextAreaElement,
     submit = el('sendDraft') as HTMLButtonElement,
     speak = el('speakDraft') as HTMLButtonElement,
+    local = el('localDraft') as HTMLButtonElement,
+    file = el('voiceFile') as HTMLInputElement,
     enable = el('enableBridge') as HTMLButtonElement,
     sidecar = el('enableSidecar') as HTMLButtonElement,
     status = el('delivery');
@@ -91,7 +100,7 @@ export function threadViewer(
     if (!items.length || newestBefore !== page.before || newestCount !== page.messages.length) return false;
     return page.messages.every((msg, i) => {
       const prev = items[items.length - newestCount + i];
-      return msg.role === prev.role && msg.at === prev.at && msg.text === prev.text;
+      return msg.role === prev.role && msg.board === prev.board && msg.at === prev.at && msg.text === prev.text;
     });
   }
   function stopPolling(hint = '') {
@@ -119,6 +128,7 @@ export function threadViewer(
     refresh();
   }
   function show(log: boolean) {
+    if (work !== log) cancelVoice?.();
     work = log;
     if (log) {
       paused ||= continuous;
@@ -197,7 +207,7 @@ export function threadViewer(
       ? recipient + row.name + ' · ' + routes[row.delivery.mode]
       : row.blocked || '只读 · 当前会话没有可用的输入通道';
     el('draftBar').hidden = el('draftHint').hidden = !row.delivery;
-    speak.disabled = !row.delivery || offline || receipt?.state === 'waiting';
+    speak.disabled = local.disabled = file.disabled = !row.delivery || offline || receipt?.state === 'waiting';
     submit.disabled = speak.disabled || waiting(receipt) || !draft.value.trim() || over;
     const message = over
       ? '消息超过 4000 个字符，请缩短后再发送。'
@@ -263,7 +273,7 @@ export function threadViewer(
       state: 'waiting',
       message: '正在发送，等待回执…',
     };
-    for (const msg of items) if (msg.role === 'assistant') receipt.replyAfter = Math.max(receipt.replyAfter, msg.at);
+    for (const msg of items) if (isReply(msg)) receipt.replyAfter = Math.max(receipt.replyAfter, msg.at);
     receipts.set(key, receipt);
     receipt.timer = setTimeout(uncertain, 20_000, key, receipt);
     controls();
@@ -309,6 +319,7 @@ export function threadViewer(
     transfer.close();
     stopPolling();
     if (row) cancelVoice?.();
+    speak.disabled = local.disabled = file.disabled = true;
     if (key && draft.value) drafts.set(key, draft.value);
     else drafts.delete(key);
     key = '';
@@ -377,7 +388,7 @@ export function threadViewer(
       if (
         key !== address(item) || row.readable !== item.readable || row.provider !== item.provider || row.root !== item.root
       ) return open(item);
-      if (row.delivery?.key !== item.delivery?.key) cancelVoice?.();
+      if (row.delivery?.key !== item.delivery?.key || row.delivery?.mode !== item.delivery?.mode) cancelVoice?.();
       pending ||= row.at !== item.at;
       row = item;
       transfer.sync(row, offline);
@@ -427,7 +438,8 @@ export function threadViewer(
         if (!items.length) messages.textContent = '历史页码无效，请刷新会话。';
         return;
       }
-      if (!requested || !history || m.page.history === 'partial') history = m.page.history;
+      if (!requested || !history || m.page.history === 'swarm' || (history !== 'swarm' && m.page.history === 'partial'))
+        history = m.page.history;
       if (m.page.skipped) el('oversized').hidden = false;
       if (!incoming.length && next && !paused && pages < pageLimit) {
         request(older, next);
@@ -435,7 +447,7 @@ export function threadViewer(
       }
       const receipt = receipts.get(key);
       if (!older && receipt?.replyUntil) {
-        if (incoming.some((msg) => msg.role === 'assistant' && msg.at > receipt.replyAfter)) {
+        if (incoming.some((msg) => isReply(msg) && msg.at > receipt.replyAfter)) {
           receipt.replyUntil = undefined;
           receipt.message += ' 原会话有新的公开回复。';
           stopPolling();
@@ -467,15 +479,17 @@ export function threadViewer(
       historyControls();
       const prepend = older && !first;
       const assistant = (row.id === row.root ? '' : row.name + ' · ') + names[row.provider];
+      const boardAuthor = { member: row.name + ' · 看板发言', mention: 'Swarm 看板 · 提到此成员' };
       const articles = (prepend ? incoming : items).map((msg) => {
         const article = document.createElement('article');
-        article.className = msg.role;
+        article.className = msg.board ? 'board' : msg.role;
         const title = document.createElement('b');
-        title.textContent = (msg.role === 'user' ? '你' : assistant) + '　' + new Date(msg.at).toLocaleString();
+        const author = msg.board ? boardAuthor[msg.board] : msg.role === 'user' ? '你' : assistant;
+        title.textContent = author + '　' + new Date(msg.at).toLocaleString();
         const body = document.createElement('p');
         body.textContent = msg.text;
         article.append(title, body);
-        transfer.offer(article, msg);
+        if (isReply(msg)) transfer.offer(article, msg);
         return article;
       });
       if (prepend) messages.prepend(...articles);

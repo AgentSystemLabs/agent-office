@@ -26,7 +26,7 @@ function setup(t: test.TestContext) {
     status: '',
     codexIdle: true,
   };
-  const child: Activity = { ...main, id: 'two', thread: randomUUID(), codexIdle: false };
+  const child: Activity = { ...main, id: 'two', name: 'two', thread: randomUUID(), codexIdle: false };
   const team = (a: Activity): Activity => ({
     ...a,
     id: 'team-' + a.id,
@@ -110,6 +110,20 @@ for (const state of ['offline', 'restricted'] as const) {
     assert.equal(f.get('team-two').delivery, undefined);
     assert.equal(await f.send(old), 'failed');
     assert.equal(f.calls.length, 0);
+  });
+}
+
+for (const state of ['active', 'idle'] as const) {
+  test('M1.9 rechecks a writable ' + state + ' lead without claiming direct delivery', async (t) => {
+    const f = setup(t);
+    const desk = f.get('team-two');
+    assert.equal(desk.delivery?.mode, 'relay');
+    f.change({ state, direct: true, turn: state === 'active' ? 'lead-turn' : undefined });
+    assert.equal(await f.send(desk), 'accepted');
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0][0], f.main.thread);
+    assert.match(String(f.calls[0][1]), /two.*转达.*\n请核对测试/);
+    assert.equal(f.calls[0][2], state === 'active' ? 'lead-turn' : undefined);
   });
 }
 

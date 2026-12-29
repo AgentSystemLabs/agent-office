@@ -1,9 +1,15 @@
 import { listen, speechSupport, type Listening } from '../ui/speech';
+import { localVoice } from './local-voice';
 
 export function voiceInput(notice: (msg: string) => void, paste: (text: string) => void) {
   let current: Listening | undefined,
     permitted = false;
   const draft = document.getElementById('draft') as HTMLTextAreaElement;
+  function insert(text: string) {
+    draft.setRangeText(text, draft.selectionStart, draft.selectionEnd, 'end');
+    draft.dispatchEvent(new Event('input'));
+  }
+  const local = localVoice(notice, insert, () => current?.abort());
   for (const id of ['speakDraft', 'speakTerm']) {
     const button = document.getElementById(id)!;
     button.onclick = () => {
@@ -15,6 +21,7 @@ export function voiceInput(notice: (msg: string) => void, paste: (text: string) 
         notice('此浏览器暂不支持语音输入，可直接使用键盘。');
         return;
       }
+      local.cancel();
       if (
         !permitted &&
         !confirm('语音识别由浏览器提供，音频可能发送给浏览器服务商。只填入文字，由你确认发送。开始听写？')
@@ -29,10 +36,7 @@ export function voiceInput(notice: (msg: string) => void, paste: (text: string) 
           interim() {},
           said(text) {
             if (id === 'speakTerm') paste(text);
-            else {
-              draft.setRangeText(text, draft.selectionStart, draft.selectionEnd, 'end');
-              draft.dispatchEvent(new Event('input'));
-            }
+            else insert(text);
           },
           end(problem) {
             done = true;
@@ -47,5 +51,10 @@ export function voiceInput(notice: (msg: string) => void, paste: (text: string) 
       if (!done) current = listening;
     };
   }
-  return { cancel: () => current?.abort() };
+  return {
+    cancel() {
+      local.cancel();
+      current?.abort();
+    },
+  };
 }

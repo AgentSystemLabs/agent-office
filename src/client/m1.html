@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Office · 桌面会话 M1.8</title>
+    <title>Agent Office · 桌面会话 M1.9</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2236'/%3E%3Cpath d='M5 24 14 7h4l9 17h-5l-6-12-6 12' fill='%23ff9069'/%3E%3C/svg%3E"
@@ -119,10 +119,15 @@
             aria-describedby="route draftHint"
             placeholder="输入消息或使用语音听写"
           ></textarea>
-          <button id="speakDraft">语音输入</button>
+          <button id="speakDraft" title="使用浏览器语音服务">语音输入</button>
+          <button id="localDraft" aria-live="polite" title="在本机识别中文，最长 30 秒，再次点击可停止">本机听写</button>
+          <label class="voiceFile" title="选择 30 秒内的 WAV 文件，在本机识别中文">
+            语音文件
+            <input id="voiceFile" type="file" accept="audio/wav" aria-label="语音文件" aria-describedby="draftHint" />
+          </label>
           <button id="sendDraft" class="primary" disabled>发送</button>
         </div>
-        <small id="draftHint" hidden>Enter 发送 · Shift + Enter 换行 · 听写仅填入草稿</small>
+        <small id="draftHint" hidden>Enter 发送 · Shift + Enter 换行 · 本机听写或 WAV 最长 30 秒 · 听写仅填入草稿</small>
         <p id="delivery" role="status" hidden></p>
       </section>
       <div class="section" id="activityBar" hidden>

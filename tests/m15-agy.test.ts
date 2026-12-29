@@ -387,6 +387,74 @@ test('only the eight newest idle sessions per selected project extend recent dis
   assert.deepEqual(await poll(), []);
 });
 
+test('M1.9 shows only verified member posts and exact mentions, including earlier pages', async (t) => {
+  const { home, brain, transcript, index } = setup(t);
+  const root = randomUUID(),
+    child = randomUUID(),
+    other = randomUUID();
+  writeFileSync(index, summary(child, pathToFileURL(home).href, { root, swarm: true }));
+  const tool = (text: string) =>
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      status: 'DONE',
+      created_at: new Date().toISOString(),
+      thinking: 'hidden',
+      tool_calls: [{ name: 'post_message', args: { text } }],
+    }) + '\n';
+  const file = transcript(child, event());
+  writeFileSync(
+    path.join(path.dirname(file), 'transcript_full.jsonl'),
+    tool('done') + tool('unpublished') + tool('hidden') + input('question'),
+  );
+  const dir = path.join(brain, root, '.system_generated', 'swarm');
+  mkdirSync(dir, { recursive: true });
+  const save = (name: string, value: unknown) => writeFileSync(path.join(dir, name + '.json'), JSON.stringify(value));
+  save('swarm', { swarm_id: root });
+  const people = {
+    coordinator: { conversation_id: root },
+    dev: { conversation_id: child },
+    dev2: { conversation_id: other },
+  };
+  save('members', { members: people });
+  const posts = Array.from({ length: 45 }, (_, i) => ({ agent: 'coordinator', text: '@dev task ' + i }));
+  posts.push(
+    { agent: 'dev2', text: '@dev2 unrelated' },
+    { agent: 'dev', text: 'absent' },
+    { agent: 'dev', text: 'done' },
+    { agent: 'dev', text: 'hidden' },
+  );
+  const date = new Date(Date.now() - 120000);
+  const time = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  const board =
+    posts
+      .map((p, i) => JSON.stringify({ ...p, seq: i + 1, time, ...(p.text === 'hidden' ? { hidden: true } : {}) }))
+      .join('\n') + '\n';
+  writeFileSync(path.join(dir, 'board.jsonl'), board + '{"seq":');
+  const first = await conversation(home, child);
+  assert.equal(first.history, 'swarm');
+  assert.equal(first.messages.length, 40);
+  assert.ok(first.before);
+  const old = await conversation(home, child, first.before);
+  assert.equal(old.before, undefined);
+  const msgs = [...old.messages, ...first.messages];
+  assert.equal(msgs.filter((m) => m.board === 'mention').length, 45);
+  assert.deepEqual(
+    msgs.map((m) => m.text),
+    [...posts.slice(0, 45).map((p) => p.text), 'done', 'question'],
+  );
+  assert.equal(msgs.at(-2)?.board, 'member');
+  save('members', { members: { ...people, alias: people.dev } });
+  assert.deepEqual((await conversation(home, child, first.before)).messages, []);
+  assert.deepEqual(
+    (await conversation(home, child)).messages.map((m) => m.text),
+    ['question'],
+  );
+  save('members', { members: people });
+  save('swarm', { swarm_id: other });
+  assert.equal((await conversation(home, child)).history, 'partial');
+});
+
 test('M1.8 confirms public Antigravity replies by UTF-8 offsets, conversation, exact step, role and text', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
   const { home, index, transcript } = setup(t);
