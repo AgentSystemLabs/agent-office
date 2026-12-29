@@ -6,7 +6,8 @@ import './thread.css';
 type Delivery = Extract<Update, { type: 'delivery' }>;
 type Receipt = Pick<Delivery, 'id' | 'target' | 'nonce'> & {
   mode: NonNullable<Activity['delivery']>['mode'];
-  sentAt: number;
+  replyAfter: number;
+  replyUntil?: number;
   text: string;
   message: string;
   state: 'waiting' | Delivery['state'];
@@ -18,15 +19,17 @@ function waiting(receipt?: Receipt) {
 const routes = {
   queue: '排入原会话，等待处理',
   hook: '等待原会话下次调用模型时取件。' + publicReplyHint,
-  relay: '交给原会话负责人排队转达',
+  relay: '先排入负责人队列，成员是否收到需另行核实',
   steer: '直接追加到原会话当前轮次',
   wake: '直接在原会话发起新一轮',
   sidecar: '通过 Sidecar 直接发送到原会话。' + publicReplyHint,
 };
-function address({ id, provider, delivery }: Activity) {
+const pageLimit = 20;
+const historySources = { desktop: '反重力桌面公开索引', partial: '反重力 · 仅部分公开记录' };
+function address({ id, root, provider, delivery }: Activity) {
   if (!delivery) return '';
-  const { key, stable } = delivery;
-  return JSON.stringify([id, provider, stable ? 'stable' : 'target', stable || key]);
+  const { key, stable, mode } = delivery;
+  return JSON.stringify([id, root, provider, mode === 'relay', stable ? 'stable' : 'target', stable || key]);
 }
 
 export function threadViewer(
@@ -39,6 +42,8 @@ export function threadViewer(
   const transfer = handoff(send, notice, all);
   const chat = el('chat'),
     messages = el('messages'),
+    earlier = el('earlier') as HTMLButtonElement,
+    load = el('loadHistory') as HTMLButtonElement,
     draft = el('draft') as HTMLTextAreaElement,
     submit = el('sendDraft') as HTMLButtonElement,
     speak = el('speakDraft') as HTMLButtonElement,
@@ -49,10 +54,15 @@ export function threadViewer(
   const receipts = new Map<string, Receipt>();
   let key = '';
   let row: Activity | undefined;
+  let missingId: string | undefined;
   let seq = 0,
-    busy = false,
+    busy: { id: string; request: number } | undefined,
     pending = false,
     loadOlder = false,
+    continuous = false,
+    paused = false,
+    pages = 0,
+    history: Conversation['history'],
     offline = false,
     work = false,
     older = false,
@@ -61,11 +71,22 @@ export function threadViewer(
     newestCount = 0,
     before: number | undefined;
   let items: Conversation['messages'] = [];
+  let historyTip: HTMLElement | undefined;
   let poll: ReturnType<typeof setTimeout> | undefined;
-  let replyAfter = 0;
   let replyHint = '';
   const waitingReply = ' 正在等待新的公开回复…';
   const readingHistory = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight >= 45;
+  function historyControls() {
+    el('historyBar').hidden = work || !row?.readable;
+    earlier.hidden = load.hidden = !before;
+    earlier.disabled = offline || continuous || loadOlder || (busy?.request === seq && older);
+    load.disabled = !continuous && earlier.disabled;
+    load.textContent = continuous ? '暂停加载' : paused ? '继续加载' : '加载全部';
+    const source = history ? historySources[history] : row?.provider === 'agy' ? '反重力公开记录' : 'Codex 公开记录';
+    const progress = continuous ? ' · 加载中 ' + pages + '/' + pageLimit + ' 页' : paused && before ? ' · 已暂停' : '';
+    const summary = source + ' · 已加载 ' + items.length + ' 条' + progress;
+    if (el('historyStatus').textContent !== summary) el('historyStatus').textContent = summary;
+  }
   function unchanged(page: Conversation) {
     if (!items.length || newestBefore !== page.before || newestCount !== page.messages.length) return false;
     return page.messages.every((msg, i) => {
@@ -78,10 +99,11 @@ export function threadViewer(
     poll = undefined;
     replyHint = hint;
   }
-  function followReplies(receipt: Receipt) {
-    const until = Date.now() + 120_000;
-    replyAfter = receipt.mode === 'hook' ? Date.now() : receipt.sentAt;
+  function followReplies(receipt?: Receipt) {
+    if (!receipt?.replyUntil || !row?.readable || offline) return;
+    const until = receipt.replyUntil;
     replyHint = waitingReply;
+    let started = false;
     function refresh() {
       if (Date.now() >= until) {
         stopPolling(' 自动刷新已结束，请在原会话核对回复。');
@@ -89,37 +111,74 @@ export function threadViewer(
         return;
       }
       poll = setTimeout(refresh, 3000);
-      if (!work && !busy) request();
+      if (!work && !busy && (!started || !paused)) {
+        started = true;
+        request();
+      }
     }
     refresh();
   }
   function show(log: boolean) {
     work = log;
+    if (log) {
+      paused ||= continuous;
+      continuous = loadOlder = false;
+      seq++;
+    }
+    historyControls();
     chat.hidden = log;
     el('messagesTab').setAttribute('aria-pressed', String(!log));
     el('workTab').setAttribute('aria-pressed', String(log));
     el('desk').classList.toggle('chatMode', !!row && !work);
   }
   function request(previous = false, cursor = previous ? before : undefined) {
-    if (!row?.readable) return;
-    if (!previous && poll !== undefined && readingHistory()) return;
-    if (busy || offline) {
-      if (!previous) pending = true;
-      else if (busy && !older) loadOlder = true;
+    if (!row?.readable || work) return;
+    if (!previous && busy?.request === seq && (older || loadOlder)) return;
+    if (!previous && !cursor && items.length && readingHistory()) {
+      pending = true;
       return;
     }
-    if (!cursor) pending = false;
-    busy = true;
+    if (busy || offline) {
+      if (!previous) pending = true;
+      else loadOlder = true;
+      historyControls();
+      return;
+    }
+    if (!cursor) {
+      pages = 0;
+      paused = false;
+      pending = false;
+    }
+    pages++;
+    busy = { id: row.id, request: ++seq };
     older = previous;
     requested = cursor;
-    send({ type: 'conversation', id: row.id, request: ++seq, i: -1, before: cursor });
+    historyControls();
+    send({ type: 'conversation', ...busy, i: -1, before: cursor });
   }
+  chat.onscroll = () => {
+    if (pending && !busy && !offline && !readingHistory()) request();
+  };
   el('messagesTab').onclick = () => {
     show(false);
     request();
   };
   el('workTab').onclick = () => show(true);
-  el('earlier').onclick = () => request(true);
+  function more(all: boolean) {
+    if (!before || work || offline || earlier.disabled) return;
+    pages = 0;
+    paused = false;
+    continuous = all;
+    request(true);
+  }
+  earlier.onclick = () => more(false);
+  load.title = '每次最多连续加载 ' + pageLimit + ' 页，可随时暂停';
+  load.onclick = () => {
+    if (!continuous) return more(true);
+    paused = true;
+    continuous = false;
+    historyControls();
+  };
   el('original').onclick = () => {
     if (row) send({ type: 'open-original', id: row.id, i: -1 });
   };
@@ -130,8 +189,12 @@ export function threadViewer(
     enable.hidden = row.provider !== 'agy' || row.setup !== true;
     sidecar.hidden = row.provider !== 'agy' || row.setupSidecar !== true;
     sidecar.disabled = enable.disabled = offline;
+    const relay = row.delivery?.mode === 'relay';
+    const direct = row.root !== row.id && row.delivery?.mode !== 'hook';
+    const recipient = relay ? '请负责人转达给 ' : direct ? '直达成员 ' : '发给 ';
+    submit.textContent = relay ? '请负责人转达' : '发送';
     el('route').textContent = row.delivery
-      ? '发给 ' + row.name + ' · ' + routes[row.delivery.mode]
+      ? recipient + row.name + ' · ' + routes[row.delivery.mode]
       : row.blocked || '只读 · 当前会话没有可用的输入通道';
     el('draftBar').hidden = el('draftHint').hidden = !row.delivery;
     speak.disabled = !row.delivery || offline || receipt?.state === 'waiting';
@@ -157,6 +220,13 @@ export function threadViewer(
     clearTimeout(receipt.timer);
     receipt.state = state;
     receipt.message = message;
+    const directQueue = state === 'queued' && receipt.mode === 'queue';
+    if (receipt.mode !== 'relay' && (state === 'accepted' || state === 'picked' || directQueue)) {
+      if (state === 'picked') receipt.replyAfter = Math.max(receipt.replyAfter, Date.now());
+      receipt.replyUntil = Date.now() + 120_000;
+      // Display the polling state separately so a completed receipt never says it is still waiting.
+      receipt.message = message.replace(/，(?:等待(?:公开)?回复|等待处理|请等候原会话响应)。$/, '。');
+    }
     // Antigravity allows one ticket per conversation and expires it after three minutes.
     if (state === 'queued' && receipt.mode === 'hook') receipt.timer = setTimeout(uncertain, 190_000, k, receipt);
     const value = k === key ? draft.value : drafts.get(k);
@@ -170,8 +240,7 @@ export function threadViewer(
       else drafts.set(k, receipt.text);
     }
     if (key === k) {
-      const directQueue = state === 'queued' && receipt.mode === 'queue';
-      if (row?.readable && !offline && (state === 'accepted' || state === 'picked' || directQueue)) followReplies(receipt);
+      followReplies(receipt);
       controls();
     }
   }
@@ -188,12 +257,13 @@ export function threadViewer(
       id: row.id,
       target: row.delivery.key,
       mode: row.delivery.mode,
-      sentAt: Date.now(),
+      replyAfter: Date.now(),
       nonce: crypto.randomUUID(),
       text: draft.value,
       state: 'waiting',
       message: '正在发送，等待回执…',
     };
+    for (const msg of items) if (msg.role === 'assistant') receipt.replyAfter = Math.max(receipt.replyAfter, msg.at);
     receipts.set(key, receipt);
     receipt.timer = setTimeout(uncertain, 20_000, key, receipt);
     controls();
@@ -225,7 +295,17 @@ export function threadViewer(
     )
       send({ type: 'enable-sidecar', i: -1 });
   };
+  function resetHistory() {
+    seq++;
+    pending = loadOlder = continuous = paused = false;
+    history = before = newestBefore = undefined;
+    newestCount = pages = 0;
+    items = [];
+    messages.replaceChildren();
+    el('oversized').hidden = true;
+  }
   function close() {
+    missingId = undefined;
     transfer.close();
     stopPolling();
     if (row) cancelVoice?.();
@@ -234,13 +314,8 @@ export function threadViewer(
     key = '';
     row = undefined;
     draft.value = '';
-    seq++;
-    busy = false;
-    pending = false;
-    loadOlder = false;
-    items = [];
-    before = undefined;
-    messages.replaceChildren();
+    // The server reads one page per socket. Drain a stale request before opening the next one.
+    resetHistory();
     el('threadPanel').hidden = true;
     show(false);
   }
@@ -251,14 +326,13 @@ export function threadViewer(
     el('threadPanel').hidden = false;
     el('messagesTab').hidden = !row.readable;
     el('original').hidden = !row.readable || row.provider !== 'codex';
-    el('earlier').hidden = true;
-    el('oversized').hidden = true;
     draft.value = drafts.get(key) ?? '';
     transfer.sync(row, offline);
-    controls();
     show(!row.readable);
     messages.textContent = '正在读取此会话…';
     if (!work) request();
+    followReplies(receipts.get(key));
+    controls();
   }
   return {
     close,
@@ -267,10 +341,11 @@ export function threadViewer(
       cancelVoice?.();
       stopPolling();
       seq++;
-      busy = false;
-      loadOlder = false;
+      busy = undefined;
+      loadOlder = continuous = false;
       offline = true;
       pending = true;
+      historyControls();
       if (row) transfer.sync(row, offline);
       for (const [k, receipt] of receipts) uncertain(k, receipt);
       controls();
@@ -281,37 +356,62 @@ export function threadViewer(
       if (match) updateReceipt(...match, m.state, m.message);
     },
     sync(item?: Activity) {
+      if (offline && row) {
+        resetHistory();
+        messages.textContent = '正在读取此会话…';
+        pending = true;
+        historyControls();
+      }
       offline = false;
-      if (!row) return;
-      if (!item || item.id !== row.id) {
-        close();
+      if (!row) {
+        if (item && item.id === missingId) open(item);
         return;
       }
-      if (key !== address(item) || row.readable !== item.readable) return open(item);
+      if (!item || item.id !== row.id) {
+        // A waking member can disappear for a scan. Retain only the selected ID, never its route.
+        const selected = !item ? row.id : undefined;
+        close();
+        missingId = selected;
+        return;
+      }
+      if (
+        key !== address(item) || row.readable !== item.readable || row.provider !== item.provider || row.root !== item.root
+      ) return open(item);
       if (row.delivery?.key !== item.delivery?.key) cancelVoice?.();
-      const changed = row.at !== item.at;
+      pending ||= row.at !== item.at;
       row = item;
       transfer.sync(row, offline);
       controls();
-      if ((changed || pending) && !work) request();
+      if (pending && !busy && !work && !paused) request();
     },
     receive(m: Extract<Update, { type: 'conversation' }>) {
-      if (!row || row.id !== m.id || m.request !== seq) return;
-      busy = false;
+      if (!busy || busy.id !== m.id || m.request !== busy.request) return;
+      busy = undefined;
       if (loadOlder) {
         loadOlder = false;
-        request(true);
+        if (paused) historyControls();
+        else request(true);
         return;
       }
-      if (!older && poll !== undefined && readingHistory()) return;
+      if (!row || m.request !== seq) {
+        if (pending && !work) request();
+        return;
+      }
+      if (!older && items.length && readingHistory()) {
+        pending = true;
+        return;
+      }
       if (m.error) {
+        paused = older && !!before;
+        continuous = false;
+        historyControls();
         if (!items.length) messages.textContent = m.error;
         else if (poll === undefined) notice(m.error);
         else {
           replyHint = ' ' + m.error;
           controls();
         }
-        if (pending && !work) request();
+        if (pending && !paused && !work) request();
         return;
       }
       const height = chat.scrollHeight,
@@ -319,18 +419,31 @@ export function threadViewer(
         tail = !readingHistory();
       const first = !items.length;
       const incoming = m.page.messages;
-      if (m.page.skipped) el('oversized').hidden = false;
-      if (!incoming.length && m.page.before && (!requested || m.page.before < requested)) {
-        request(older, m.page.before);
+      const next = m.page.before;
+      if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0 || (requested && next >= requested))) {
+        continuous = false;
+        paused = true;
+        historyControls();
+        if (!items.length) messages.textContent = '历史页码无效，请刷新会话。';
         return;
       }
-      if (!older && poll !== undefined) {
-        if (incoming.some((msg) => msg.role === 'assistant' && msg.at > replyAfter))
-          stopPolling(' 原会话有新的公开回复。');
-        else replyHint = waitingReply;
+      if (!requested || !history || m.page.history === 'partial') history = m.page.history;
+      if (m.page.skipped) el('oversized').hidden = false;
+      if (!incoming.length && next && !paused && pages < pageLimit) {
+        request(older, next);
+        return;
+      }
+      const receipt = receipts.get(key);
+      if (!older && receipt?.replyUntil) {
+        if (incoming.some((msg) => msg.role === 'assistant' && msg.at > receipt.replyAfter)) {
+          receipt.replyUntil = undefined;
+          receipt.message += ' 原会话有新的公开回复。';
+          stopPolling();
+        } else if (poll !== undefined) replyHint = waitingReply;
         controls();
         // Keep the selection and focused message button when a poll returns the same page.
         if (unchanged(m.page)) {
+          historyControls();
           if (pending && !work) request();
           return;
         }
@@ -347,30 +460,36 @@ export function threadViewer(
         newestBefore = m.page.before;
         newestCount = incoming.length;
       }
-      el('earlier').hidden = !before;
-      messages.replaceChildren(
-        ...items.map((msg) => {
-          const article = document.createElement('article');
-          article.className = msg.role;
-          const title = document.createElement('b');
-          title.textContent =
-            (msg.role === 'user' ? '你' : names[row!.provider]) + '　' + new Date(msg.at).toLocaleString();
-          const body = document.createElement('p');
-          body.textContent = msg.text;
-          article.append(title, body);
-          transfer.offer(article, msg);
-          return article;
-        }),
-      );
+      if (!before || pages >= pageLimit) {
+        paused = !!before && (continuous || !incoming.length);
+        continuous = false;
+      }
+      historyControls();
+      const prepend = older && !first;
+      const assistant = (row.id === row.root ? '' : row.name + ' · ') + names[row.provider];
+      const articles = (prepend ? incoming : items).map((msg) => {
+        const article = document.createElement('article');
+        article.className = msg.role;
+        const title = document.createElement('b');
+        title.textContent = (msg.role === 'user' ? '你' : assistant) + '　' + new Date(msg.at).toLocaleString();
+        const body = document.createElement('p');
+        body.textContent = msg.text;
+        article.append(title, body);
+        transfer.offer(article, msg);
+        return article;
+      });
+      if (prepend) messages.prepend(...articles);
+      else messages.replaceChildren(...articles);
       if (!items.length) messages.textContent = '此页没有可显示的公开消息，可查看工作记录。';
       if (row.provider === 'agy') {
-        const tip = document.createElement('small');
-        tip.textContent = '这里只显示可核实的公开消息。未显示的回复请在 Antigravity 原会话中查看。';
-        messages.prepend(tip);
+        historyTip ??= document.createElement('small');
+        historyTip.textContent = '这里只显示可核实的公开消息。未显示的回复请在 Antigravity 原会话中查看。';
+        messages.prepend(historyTip);
       }
       if (older) chat.scrollTop = top + chat.scrollHeight - height;
       else if (tail || first) chat.scrollTop = chat.scrollHeight;
-      if (pending && !work) request();
+      if (continuous) request(true);
+      else if (pending && !paused && !work) request();
     },
   };
 }

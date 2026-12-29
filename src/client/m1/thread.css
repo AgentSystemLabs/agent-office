@@ -115,9 +115,19 @@
   z-index: 2;
   background: #102036;
 }
-#earlier {
-  display: block;
-  margin: 0 auto;
+#historyBar {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+#historyStatus {
+  margin-right: auto;
+  font-size: 13px;
+}
+#historyBar button {
+  padding: 3px 10px;
+}
+#loadHistory {
+  color: #8ff3d4;
 }
 #rooms small {
   display: block;

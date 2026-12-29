@@ -133,6 +133,8 @@ function jump(i: number) {
 function row(num: string, title: string, description: string, choose: () => void) {
   const b = document.createElement('button');
   b.className = 'row';
+  b.setAttribute('aria-label', '工位 ' + num + ' · ' + title);
+  b.setAttribute('aria-description', description);
   const n = document.createElement('b');
   n.textContent = num;
   const label = document.createElement('span');

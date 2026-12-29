@@ -131,7 +131,39 @@ test('M1.7 sends directly to the exact live Swarm member only if it accepts the 
   assert.equal(now.delivery?.mode, 'steer');
   assert.equal(await f.send(old), 'failed');
   assert.equal(await f.send(now), 'accepted');
-  assert.deepEqual(f.calls, [[f.child.thread, '请核对测试', 't2']]);
+  assert.deepEqual(f.calls, [[f.child.thread, '请核对测试', 't2', f.main.thread]]);
+});
+
+test('M1.8 invalidates an Antigravity member address after a family change or lost verification', async (t) => {
+  const f = setup(t);
+  const member: Activity = { ...f.child, source: 'agy', provider: 'agy' };
+  f.rows.splice(0, f.rows.length, member);
+  const old = f.get(member.id);
+  assert.equal(old.delivery?.mode, 'sidecar');
+  f.rows[0] = { ...member, root: 'different-family' };
+  assert.equal(await f.send(old), 'failed');
+  const latest = f.get(member.id);
+  f.rows[0] = { ...f.rows[0], blocked: '只读' };
+  assert.equal(await f.send(latest), 'failed');
+  assert.equal(f.get(member.id).delivery, undefined);
+  assert.equal(f.calls.length, 0);
+});
+
+test('M1.8 pins the parent on child wake and drops the old address after a change of owner', async (t) => {
+  const f = setup(t);
+  const old = f.get('team-two');
+  await f.probe(f.child, { state: 'idle', direct: true });
+  const desk = f.get('team-two');
+  assert.equal(desk.delivery?.mode, 'wake');
+  assert.equal(await f.send(old), 'failed');
+  assert.equal(await f.send(desk), 'accepted');
+  assert.deepEqual(f.calls, [[f.child.thread, '请核对测试', f.main.thread]]);
+  await f.probe(f.child, { state: 'active', turn: 'a', direct: true });
+  const active = f.get('team-two');
+  f.main.thread = randomUUID();
+  f.rows[2].thread = createHash('sha256').update(f.main.thread).digest('hex');
+  assert.equal(await f.send(active), 'failed');
+  assert.equal(f.calls.length, 1);
 });
 test('M1.7 an unloaded root uses its own queue, a loaded idle root can start a turn in place', async (t) => {
   const f = setup(t);

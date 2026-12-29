@@ -3,6 +3,7 @@ import type { Run } from './protocol.js';
 export type Provider = 'codex' | 'agy';
 export const ROOM_SLOTS = 512;
 export interface Conversation {
+  history?: 'desktop' | 'partial';
   skipped?: boolean;
   messages: { at: number; role: 'user' | 'assistant'; text: string }[];
   before?: number;

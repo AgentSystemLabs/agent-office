@@ -386,3 +386,133 @@ test('only the eight newest idle sessions per selected project extend recent dis
   assert.deepEqual((await read()).map(row => row.thread), [second]);
   assert.deepEqual(await poll(), []);
 });
+
+test('M1.8 confirms public Antigravity replies by UTF-8 offsets, conversation, exact step, role and text', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { home, index, transcript } = setup(t);
+  const thread = randomUUID(),
+    other = randomUUID();
+  writeFileSync(index, summary(thread, pathToFileURL(home).href));
+  const file = transcript(thread, input('新消息'));
+  const full = path.join(path.dirname(file), 'transcript_full.jsonl');
+  const reply = (step_index: number, content: string, fields = {}) =>
+    input(content, {
+      step_index,
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      thinking: 'never include private reasoning',
+      ...fields,
+    });
+  writeFileSync(
+    full,
+    input('问题', { step_index: 0 }) +
+      reply(1, '你好 🌟') +
+      reply(2, '第二行\n结论') +
+      reply(3, '不一致') +
+      reply(4, '内部', { hidden: true }) +
+      reply(5, '其他会话') +
+      reply(6, '仅用户列') +
+      reply(7, '不完整', { is_complete_response: false }) +
+      reply(8, '完成', { tool_calls: [{ name: 'x', args: { content: 'private' } }] }),
+  );
+  using db = new DatabaseSync(path.join(home, 'antigravity', 'conversation_summaries.db'));
+  db.exec(
+    'CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id,archived,chunk_index,chunk_first_step,chunk_last_step,user_step_byte_offsets,agent_step_byte_offsets,user_body,agent_body)',
+  );
+  function add(id: string, parts: [number, string][]) {
+    let text = '';
+    const offsets = parts.map(([step, body]) => {
+      const start = Buffer.byteLength(text);
+      text += body + '\n';
+      return [step, start];
+    });
+    db.prepare('INSERT INTO conversations_fts VALUES(?,0,0,0,8,?,?,?,?)').run(
+      id,
+      '[[0,0],[6,7]]',
+      Buffer.from(JSON.stringify(offsets)),
+      '问题\n仅用户列',
+      text,
+    );
+  }
+  add(thread, [
+    [1, '你好 🌟'],
+    [2, '第二行\n结论'],
+    [3, '公开版本'],
+    [4, '内部'],
+    [7, '不完整'],
+    [8, '完成'],
+  ]);
+  add(other, [[5, '其他会话']]);
+  const page = await conversation(home, thread);
+  assert.equal(page.history, 'desktop');
+  assert.deepEqual(
+    page.messages.map((m) => m.text),
+    ['问题', '你好 🌟', '第二行\n结论', '完成'],
+  );
+  db.prepare("UPDATE conversations_fts SET agent_step_byte_offsets='[[1,1]]' WHERE conversation_id=?").run(thread);
+  const fallback = await conversation(home, thread);
+  assert.equal(fallback.history, 'partial');
+  assert.deepEqual(
+    fallback.messages.map((m) => m.text),
+    ['问题'],
+  );
+  db.exec('DROP TABLE conversations_fts');
+  assert.deepEqual(
+    (await conversation(home, thread)).messages.map((m) => m.text),
+    ['问题'],
+  );
+});
+
+test('M1.8 never applies a full transcript cursor to the compact file', async (t) => {
+  const { home, index, transcript } = setup(t);
+  const id = randomUUID();
+  writeFileSync(index, summary(id, pathToFileURL(home).href));
+  const file = transcript(id, input('compact').repeat(55));
+  const full = path.join(path.dirname(file), 'transcript_full.jsonl');
+  writeFileSync(full, Array.from({ length: 43 }, (_, i) => input('full ' + i, { step_index: i })).join(''));
+  const page = await conversation(home, id);
+  assert.equal(page.messages.length, 40);
+  assert.ok(page.before);
+  assert.deepEqual(
+    (await conversation(home, id, page.before)).messages.map((m) => m.text),
+    ['full 0', 'full 1', 'full 2'],
+  );
+  unlinkSync(full);
+  assert.deepEqual(await conversation(home, id, page.before), { messages: [] });
+  assert.equal((await conversation(home, id)).messages[0].text, 'compact');
+});
+
+test('M1.8 keeps idle teammates with a selected family and checks parent identity and termination on each scan', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { home, index, transcript } = setup(t);
+  const at = Date.now() - 600000,
+    root = randomUUID(),
+    uri = pathToFileURL(home).href;
+  const ids = Array.from({ length: 10 }, () => randomUUID());
+  using db = new DatabaseSync(path.join(home, 'antigravity', 'conversation_summaries.db'));
+  db.exec(
+    'CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,parent_conversation_id TEXT,killed INTEGER)',
+  );
+  for (const id of ids) {
+    db.prepare('INSERT INTO conversation_summaries VALUES(?,?,0)').run(id, root);
+    transcript(id, event(at));
+  }
+  transcript(root, event(at));
+  writeFileSync(
+    index,
+    Buffer.concat([
+      summary(root, uri, { at, state: 1 }),
+      ...ids.map((id) => summary(id, uri, { root, at, state: 1, swarm: true })),
+    ]),
+  );
+  const source = createSource(home, new Set([home]));
+  const found = await source();
+  assert.equal(found.length, 11);
+  assert.ok(found.every((r) => !r.blocked && !('parent' in r)));
+  db.prepare('UPDATE conversation_summaries SET killed=1 WHERE conversation_id=?').run(ids[0]);
+  db.prepare('UPDATE conversation_summaries SET parent_conversation_id=? WHERE conversation_id=?').run(
+    randomUUID(),
+    ids[1],
+  );
+  assert.equal((await source()).length, 9);
+});

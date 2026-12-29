@@ -25,7 +25,7 @@ type RpcResult = {
     id: string;
     ephemeral?: boolean;
     parentThreadId?: string | null;
-    source?: string | { subAgent?: unknown };
+    source?: string | { subAgent?: { thread_spawn?: { parent_thread_id?: string } } };
     canAcceptDirectInput?: boolean | null;
     status?: { type: string };
   };
@@ -49,9 +49,12 @@ function launcher(args: string[]) {
 }
 
 // The official proxy relays WebSocket bytes over stdio. The handshake URL never opens a TCP socket.
-async function inspect(threadId?: string, send?: { expected?: string; text: string }): Promise<{
+async function inspect(threadId?: string, expectedParent?: string, send?: { expected?: string; text: string }): Promise<{
   online?: true; info?: Inspection; delivery?: DirectDelivery;
 } | undefined> {
+  const restricted = { info: { state: 'restricted' } } as const;
+  if (expectedParent !== undefined &&
+    (typeof expectedParent !== 'string' || !uuid.test(expectedParent) || expectedParent === threadId)) return restricted;
   const { file, argv, env } = launcher(['app-server', 'proxy']);
   const proc = childProcess.spawn(file, argv, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   // @ts-expect-error Node accepts native pipe pairs here. The declared Web Streams adapter crashes on teardown in Node 24.
@@ -107,14 +110,17 @@ async function inspect(threadId?: string, send?: { expected?: string; text: stri
       if (typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === cursor) return;
       cursor = page.nextCursor;
     }
-    const restricted = { info: { state: 'restricted' } } as const;
     const result = await request('thread/read', { threadId, includeTurns: false });
     if (!result) return;
     const thread = result.thread;
-    if (thread?.id !== threadId || thread.ephemeral) return restricted;
+    if (thread?.id !== threadId || thread.ephemeral !== false || thread.parentThreadId !== (expectedParent ?? null))
+      return restricted;
+    const child = typeof thread.source === 'object' ? thread.source?.subAgent : undefined;
+    if (child !== undefined && (!expectedParent || child?.thread_spawn?.parent_thread_id !== expectedParent)) return restricted;
     const status = thread.status?.type;
-    if (status === 'notLoaded') return unloaded;
     const direct = thread.canAcceptDirectInput;
+    if (direct === false) return restricted;
+    if (status === 'notLoaded') return unloaded;
     if (status === 'idle') {
       if (direct !== true || send?.expected !== undefined) return restricted;
       if (!send) return { info: { state: 'idle', direct } };
@@ -122,8 +128,7 @@ async function inspect(threadId?: string, send?: { expected?: string; text: stri
       return outcome(!!inProgressId(ack?.turn));
     }
     // Older servers omit the capability. Only preserve steering for a known root.
-    const legacyRoot = direct === undefined && thread.parentThreadId === null &&
-      (typeof thread.source !== 'object' || thread.source?.subAgent === undefined);
+    const legacyRoot = direct === undefined && !expectedParent;
     if (status !== 'active' || (direct !== true && !legacyRoot) || (send && !send.expected)) return restricted;
     const turns = await request('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' });
     if (!Array.isArray(turns?.data) || turns.data.length !== 1) return restricted;
@@ -148,9 +153,9 @@ export async function codexOnline(): Promise<boolean> {
   return (await inspect().catch(() => undefined))?.online === true;
 }
 
-export async function inspectCodex(thread: string): Promise<Inspection> {
+export async function inspectCodex(thread: string, expectedParent?: string): Promise<Inspection> {
   if (typeof thread !== 'string' || !uuid.test(thread)) return { state: 'restricted' };
-  return (await inspect(thread).catch(() => undefined))?.info ?? { state: 'offline' };
+  return (await inspect(thread, expectedParent).catch(() => undefined))?.info ?? { state: 'offline' };
 }
 
 export async function activeTurn(thread: string): Promise<string | undefined> {
@@ -162,18 +167,20 @@ function validInput(thread: string, text: string) {
     typeof text === 'string' && text.length <= maxInput && !!text.trim() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text);
 }
 
-export async function wakeCodex(thread: string, text: string): Promise<DirectDelivery> {
+export async function wakeCodex(thread: string, text: string, expectedParent?: string): Promise<DirectDelivery> {
   if (!validInput(thread, text)) return 'failed';
-  return (await inspect(thread, { text }).catch(() => undefined))?.delivery ?? 'failed';
+  return (await inspect(thread, expectedParent, { text }).catch(() => undefined))?.delivery ?? 'failed';
 }
 
-export async function deliverCodex(thread: string, text: string, expectedTurn?: string): Promise<Delivery> {
+export async function deliverCodex(thread: string, text: string, expectedTurn?: string, expectedParent?: string): Promise<Delivery> {
   if (!validInput(thread, text)) return 'failed';
   try {
     if (expectedTurn !== undefined) {
       if (typeof expectedTurn !== 'string' || !turnId.test(expectedTurn)) return 'failed';
-      return (await inspect(thread, { expected: expectedTurn, text }))?.delivery ?? 'failed';
+      return (await inspect(thread, expectedParent, { expected: expectedTurn, text }))?.delivery ?? 'failed';
     }
+    // Codex rejects queued input to unloaded spawned sub-agents.
+    if (expectedParent !== undefined) return 'failed';
     // An explicit endpoint prevents the CLI from creating an embedded server when the daemon disappears.
     const { file, argv, env } = launcher(['queue', '--remote', 'unix://', '--thread', thread, '--message=' + text]);
     return await new Promise<Delivery>(resolve => {

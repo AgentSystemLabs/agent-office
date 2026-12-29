@@ -101,16 +101,23 @@ test('native steering checks the loaded thread and exact active turn without req
           if (!params.cursor) return reply({ data: [], nextCursor: 'page2' });
           assert.equal(params.cursor, 'page2');
           return reply({ data: [other, target], nextCursor: null });
-        case 'thread/read':
+        case 'thread/read': {
           assert.equal(params.includeTurns, false);
           idForConnection = params.threadId;
+          if (mode === 'error-child') return ws.send(JSON.stringify({ id, error: { code: -32603 } }));
+          const child = mode.endsWith('child');
+          const direct = child && mode !== 'child' ? true : undefined;
           return reply({ thread: {
             id: mode === 'wrong' ? other : idForConnection,
-            status: { type: mode === 'idle' ? 'idle' : 'active' },
-            canAcceptDirectInput: mode === 'blocked' ? false : mode === 'writable-child' ? true : undefined,
-            parentThreadId: mode.endsWith('child') ? other : null,
-            source: mode === 'subagent' ? { subAgent: { threadSpawn: {} } } : 'vscode',
+            ephemeral: mode === 'missing-flag-child' ? undefined : mode === 'ephemeral-child',
+            status: { type: mode === 'idle' ? 'idle' : mode === 'unloaded-child' ? 'notLoaded' : 'active' },
+            canAcceptDirectInput: mode.startsWith('blocked') ? false : mode === 'unknown-child' ? null : direct,
+            parentThreadId: child ? other : null,
+            source: child || mode === 'subagent'
+              ? { subAgent: { thread_spawn: { parent_thread_id: mode === 'conflict-child' ? target : other } } }
+              : 'vscode',
           } });
+        }
         case 'thread/turns/list':
           assert.deepEqual(params, { threadId: idForConnection, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' });
           return reply({ data: [{ id: 'turn-' + idForConnection, status: mode === 'done' ? 'completed' : 'inProgress' }] });
@@ -151,8 +158,20 @@ test('native steering checks the loaded thread and exact active turn without req
     assert.equal(await deliverCodex(target, text, expected), 'unknown', mode);
   assert.equal(steers.length, 6);
   mode = 'writable-child';
-  assert.deepEqual(await inspectCodex(target), { state: 'active', direct: true, turn: expected });
-  assert.equal(await deliverCodex(target, text, expected), 'accepted');
+  assert.deepEqual(await inspectCodex(target, other), { state: 'active', direct: true, turn: expected });
+  assert.equal(await deliverCodex(target, text, expected, other), 'accepted');
+  assert.equal(await deliverCodex(target, text, 'previous', other), 'failed');
+  assert.equal(await deliverCodex(target, text, undefined, other), 'failed');
+  for (const parent of [undefined, target, 'wrong', '12345678-1234-7123-8123-abcdef123458']) {
+    assert.deepEqual(await inspectCodex(target, parent), { state: 'restricted' });
+    assert.equal(await deliverCodex(target, text, expected, parent), 'failed');
+  }
+  for (mode of ['active', 'blocked-child', 'child', 'unknown-child', 'conflict-child', 'missing-flag-child',
+    'ephemeral-child', 'error-child', 'unloaded-child', 'unloaded']) {
+    const state = mode === 'error-child' ? 'offline' : mode.startsWith('unloaded') ? 'unloaded' : 'restricted';
+    assert.deepEqual(await inspectCodex(target, other), { state }, mode);
+    assert.equal(await deliverCodex(target, text, expected, other), 'failed', mode);
+  }
   assert.equal(steers.length, 7);
 });
 
@@ -181,7 +200,7 @@ test('wake rechecks an explicitly writable idle thread and never resumes, steers
             id: mode === 'wrong' ? other : target,
             ephemeral: mode === 'ephemeral',
             status: { type: ['active', 'notLoaded', 'systemError'].includes(mode) ? mode : 'idle' },
-            canAcceptDirectInput: mode.startsWith('absent') ? undefined : mode === 'unknown' ? null : mode !== 'denied',
+            canAcceptDirectInput: mode.startsWith('absent') ? undefined : mode === 'unknown' ? null : !mode.startsWith('denied'),
             parentThreadId: mode.endsWith('child') ? other : null,
           } });
         case 'turn/start':
@@ -212,7 +231,11 @@ test('wake rechecks an explicitly writable idle thread and never resumes, steers
   assert.equal(starts, 0);
   assert.equal(await wakeCodex(target, text), 'accepted');
   mode = 'child';
-  assert.equal(await wakeCodex(target, text), 'accepted');
+  assert.deepEqual(await inspectCodex(target, other), { state: 'idle', direct: true });
+  assert.equal(await wakeCodex(target, text), 'failed');
+  assert.equal(await wakeCodex(target, text, other), 'accepted');
+  for (mode of ['denied-child', 'absent-child', 'unloaded', 'offline'])
+    assert.equal(await wakeCodex(target, text, other), 'failed', mode);
   mode = 'rejected';
   assert.equal(await wakeCodex(target, text), 'failed');
   for (mode of ['lost', 'malformed', 'internal'])

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Office · 桌面会话 M1.7</title>
+    <title>Agent Office · 桌面会话 M1.8</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2236'/%3E%3Cpath d='M5 24 14 7h4l9 17h-5l-6-12-6 12' fill='%23ff9069'/%3E%3C/svg%3E"
@@ -97,8 +97,12 @@
           <small id="oversized" hidden>单条记录过大，部分内容请在桌面查看。</small>
           <button id="original">打开 Codex 原会话 ↗</button>
         </div>
+        <div id="historyBar" class="toolbar" hidden>
+          <small id="historyStatus" role="status"></small>
+          <button id="earlier" hidden>加载更早消息</button>
+          <button id="loadHistory" hidden>加载全部</button>
+        </div>
         <div id="chat" tabindex="0">
-          <button id="earlier">加载更早消息</button>
           <div id="messages"></div>
         </div>
         <div id="handoff"></div>

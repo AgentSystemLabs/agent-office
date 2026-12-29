@@ -248,7 +248,7 @@ export function watchSources(sources: Source[], dataDir?: string) {
     async conversation(id: string, before?: number) {
       const row = readers.get(id);
       if (!row?.thread || closed) throw Error('该会话暂无可读取的对话。');
-      if (before === undefined) delivery.probe(row);
+      if (before === undefined) delivery.probe(row, id);
       const page =
         row.provider === 'codex'
           ? await codexMessages(

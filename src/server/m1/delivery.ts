@@ -19,7 +19,7 @@ export const folderKey = (p: string) =>
   process.platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p);
 const feedback = {
   accepted: 'Codex 已接受当前轮次的追加输入。',
-  queued: '已进入 Codex 原会话队列，等待处理。',
+  queued: '已进入 Codex 原会话队列。',
   failed: '发送失败。请刷新工位，检查原会话和本机服务。',
   unknown: '未能确认送达。请在原会话核对，办公室不会自动重发。',
   expired: '等待已结束，原会话没有领取，消息已撤回。',
@@ -42,7 +42,10 @@ export function deliveryService(
       .slice(0, 32);
   const pending = new Set<string>();
   const seen = new Map<string, number>();
-  const probes = new Map<string, { at: number; info?: Awaited<ReturnType<typeof inspectCodex>>; busy?: boolean }>();
+  const probes = new Map<
+    string,
+    { at: number; info?: Awaited<ReturnType<typeof inspectCodex>>; busy?: boolean; parent?: string }
+  >();
   // Persist acknowledgements only, never the request or the reply body.
   const receipts = dataDir && path.join(dataDir, 'office-receipts.json');
   const digest = (thread: string) => createHash('sha256').update(thread).digest('hex');
@@ -98,17 +101,22 @@ export function deliveryService(
   let closed = false;
   let current: Directory | undefined;
 
-  function probe(reader: Activity) {
+  function probe(reader: Activity, deskId?: string) {
     const id = reader.thread;
     if (closed || !online() || reader.source !== 'codex' || !id || !threadId.test(id)) return;
+    const row = current?.items.find((r) => (deskId ? r.id === deskId : current?.readers.get(r.id) === reader));
+    const owner = row && current?.readers.get(row.root);
+    const parent = reader.id !== reader.root && owner?.id === reader.root ? owner.thread : undefined;
+    if (reader.id !== reader.root && !parent) return;
     const old = probes.get(id);
-    if (old && (old.busy || Date.now() - old.at < 5000)) return;
-    probes.set(id, { at: Date.now(), busy: true, info: old?.info });
+    if (old && old.parent === parent && (old.busy || Date.now() - old.at < 5000)) return;
+    const pendingProbe = { at: Date.now(), busy: true, parent, info: old?.parent === parent ? old?.info : undefined };
+    probes.set(id, pendingProbe);
     void native
-      .inspectCodex(id)
+      .inspectCodex(id, parent)
       .catch(() => undefined)
       .then((info) => {
-        if (!closed) probes.set(id, { info, at: Date.now() });
+        if (!closed && probes.get(id) === pendingProbe) probes.set(id, { info, parent, at: Date.now() });
       });
   }
 
@@ -132,9 +140,21 @@ export function deliveryService(
     if (row.source === 'swarm' && reader && !sameProject(reader)) return;
     const direct = reader?.thread;
     const valid = direct && threadId.test(direct) && reader.provider === row.provider;
+    const lead = readers.get(row.root);
+    const parent =
+      reader &&
+      reader.id !== reader.root &&
+      lead?.source === 'codex' &&
+      lead.id === reader.root &&
+      lead.id === lead.root &&
+      row.root !== row.id &&
+      sameProject(lead)
+        ? lead.thread
+        : undefined;
     function route(mode: Mode, thread: string, turn?: string, prefix = '') {
       const stable = token(
         row.id,
+        row.root,
         row.provider,
         row.project,
         member?.thread,
@@ -142,19 +162,28 @@ export function deliveryService(
         thread,
         reader?.project,
         readers.get(row.root)?.project,
+        parent,
       );
       const key = token(stable, mode, turn, prefix);
-      return { delivery: { mode, key, stable }, thread, turn, prefix };
+      return {
+        delivery: { mode, key, stable },
+        thread,
+        turn,
+        prefix,
+        parent: mode === 'steer' || mode === 'wake' ? parent : undefined,
+      };
     }
     if (row.provider === 'agy') {
+      if (reader?.blocked) return;
       if (valid && reader.source === 'agy' && connectedSidecar) return route('sidecar', direct);
       if (valid && reader.source === 'agy' && hooked) return route('hook', direct);
       return;
     }
     if (!online()) return;
     if (valid && reader.source === 'codex') {
-      const info = probes.get(direct)?.info;
       const root = row.id === row.root && reader.id === reader.root;
+      const check = probes.get(direct);
+      const info = (root || parent) && check?.parent === parent ? check?.info : undefined;
       if (info?.state === 'active' && info.turn && (root || info.direct === true))
         return route('steer', direct, info.turn);
       if (info?.state === 'idle' && info.direct && !reader.live && (reader.codexIdle || !root))
@@ -164,7 +193,6 @@ export function deliveryService(
     }
     // Only a real relationship can authorize a relay. Never substitute a same-name worker or project.
     if (row.root === row.id) return;
-    const lead = readers.get(row.root);
     if (
       lead?.source !== 'codex' ||
       !sameProject(lead) ||
@@ -208,6 +236,7 @@ export function deliveryService(
       const target = resolve(row, directory, hooked, connectedSidecar);
       const setupSidecar = offer && row.provider === 'agy' && row.readable;
       if (target) return { ...row, setupSidecar, delivery: target.delivery };
+      if (row.blocked) return row;
       if (row.provider === 'codex' && !online()) return { ...row, blocked: '只读 · 等待连接本机 Codex 服务' };
       if (!hooked && row.provider === 'agy' && row.readable)
         return {
@@ -273,7 +302,7 @@ export function deliveryService(
           const status = await sidecar.send(next.thread, request).catch(() => 'unknown' as const);
           if (status === 'accepted') {
             remember(next.thread, tag);
-            return receipt(status, 'Sidecar 已向指定的反重力原会话发送，等待公开回复。');
+            return receipt(status, 'Sidecar 已向指定的反重力原会话发送。');
           }
           return receipt(status);
         }
@@ -285,14 +314,18 @@ export function deliveryService(
         return receipt('queued', '等待反重力下次调用模型时取件，3 分钟后过期。不会唤醒空闲会话。');
       }
       if (next.delivery.mode === 'wake') {
-        const result = await native.wakeCodex(next.thread, text).catch(() => 'unknown' as const);
+        const result = await (
+          next.parent ? native.wakeCodex(next.thread, text, next.parent) : native.wakeCodex(next.thread, text)
+        ).catch(() => 'unknown' as const);
         probes.delete(next.thread);
-        if (result === 'accepted') return receipt(result, 'Codex 已在原会话开始新一轮，等待回复。');
+        if (result === 'accepted') return receipt(result, 'Codex 已在原会话开始新一轮。');
         return receipt(result);
       }
-      const state = await native
-        .deliverCodex(next.thread, next.prefix + text, next.turn)
-        .catch(() => 'unknown' as const);
+      const state = await (
+        next.parent
+          ? native.deliverCodex(next.thread, text, next.turn, next.parent)
+          : native.deliverCodex(next.thread, next.prefix + text, next.turn)
+      ).catch(() => 'unknown' as const);
       // The desktop queue may omit user_message. Only the exact text accepted for this thread is public.
       if (state === 'queued') remember(next.thread, digest(next.prefix + text));
       if (next.delivery.mode === 'relay' && state === 'queued')

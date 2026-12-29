@@ -34,7 +34,9 @@ function setup(t: TestContext) {
         classList: { toggle() {} },
         children: [] as unknown[],
         replaceChildren(...children: unknown[]) { this.children = children; },
-        prepend(child: unknown) { this.children.unshift(child); },
+        prepend(...children: unknown[]) {
+          this.children = [...children, ...this.children.filter((child) => !children.includes(child))];
+        },
         setAttribute() {},
         setRangeText(text: string) { this.value += text; },
         dispatchEvent() { el(id).oninput(); },
@@ -71,10 +73,10 @@ function setup(t: TestContext) {
       message: state,
     });
   }
-  function page(messages: Conversation['messages'], before?: number) {
+  function page(messages: Conversation['messages'], before?: number, history?: Conversation['history']) {
     const req = sent.at(-1)!;
     assert.equal(req.type, 'conversation');
-    viewer.receive({ type: 'conversation', id: req.id!, request: req.request!, page: { messages, before } });
+    viewer.receive({ type: 'conversation', id: req.id!, request: req.request!, page: { messages, before, history } });
   }
   viewer.open(row);
   return { viewer, sent, el, draft, type, enter, reply, page };
@@ -241,11 +243,12 @@ test('M1.6 timeout and disconnect require verification and never resend on recon
 });
 
 test('M1.6 readable desks open chat, unavailable routes stay read-only and setup requires confirmation', (t) => {
-  const { viewer, sent, el, type, enter } = setup(t);
+  const { viewer, sent, el, type, enter, page } = setup(t);
   const readonly: Activity = { ...row, delivery: undefined, readable: true, blocked: '仅可查看', setup: true };
   viewer.open(readonly);
   assert.equal(el('enableBridge').hidden, true);
   assert.equal(el('original').hidden, false);
+  page([]);
   el('original').onclick();
   assert.equal(sent[1].type, 'open-original');
   viewer.open({ ...readonly, provider: 'agy' });
@@ -445,4 +448,291 @@ test('M1.7 Sidecar installation requires separate confirmation on an eligible An
   viewer.disconnected();
   install.onclick();
   assert.deepEqual(sent, [{ type: 'enable-sidecar', i: -1 }]);
+});
+
+test('M1.8 history follows decreasing cursors for at most 20 pages, even when all are empty', (t) => {
+  const { viewer, sent, el, page } = setup(t);
+  const desk: Activity = { ...row, provider: 'agy', readable: true, delivery: undefined };
+  const recent = { role: 'assistant' as const, text: '最近', at: 3 };
+  const history = el('historyStatus');
+  const load = el('loadHistory');
+  viewer.open(desk);
+  page([recent], 100, 'desktop');
+  const last = el('messages').children.at(-1);
+  assert.match(history.textContent, /桌面公开索引.*1 条/);
+  load.onclick();
+  assert.match(load.textContent, /暂停/);
+  for (let n = 0; n < 20; n++) {
+    assert.equal(sent.at(-1)!.before, 100 - n);
+    viewer.sync({ ...desk, at: n + 2 });
+    page([], 99 - n, 'desktop');
+  }
+  viewer.sync({ ...desk, at: 22 });
+  assert.equal(sent.length, 21);
+  assert.match(load.textContent, /继续/);
+  load.onclick();
+  assert.equal(sent.at(-1)!.before, 80);
+  page([{ ...recent, text: '更早', at: 2 }], 75, 'desktop');
+  assert.equal(sent.at(-1)!.before, 75);
+  load.onclick();
+  page([{ ...recent, text: '再早', at: 1 }], 50, 'partial');
+  viewer.sync({ ...desk, at: 23 });
+  assert.equal(sent.length, 23);
+  assert.match(history.textContent, /部分.*3 条/);
+  assert.match(load.textContent, /继续/);
+  load.onclick();
+  assert.equal(sent.at(-1)!.before, 50);
+  page([{ ...recent, text: '最早', at: 0 }], undefined, 'partial');
+  assert.equal(load.hidden, true);
+  assert.equal(el('earlier').hidden, true);
+  assert.equal(el('messages').children.at(-1), last);
+  assert.match(history.textContent, /部分.*4 条/);
+  assert.deepEqual(el('messages').children.slice(1).map((a: HTMLElement) => a.children[1].textContent),
+    ['最早', '再早', '更早', '最近']);
+});
+
+test('M1.8 bounds empty page scans on open and rejects repeated cursors and duplicate replies', (t) => {
+  const { viewer, sent, el, page } = setup(t);
+  viewer.open({ ...row, readable: true });
+  for (let n = 0; n < 20; n++) page([], 40 - n);
+  assert.equal(sent.length, 20);
+  assert.match(el('historyStatus').textContent, /Codex.*0 条/);
+  el('earlier').onclick();
+  assert.equal(sent.at(-1)!.before, 21);
+  page([{ role: 'user', text: '公开', at: 1 }], 10);
+  el('loadHistory').onclick();
+  page([{ role: 'user', text: '重复', at: 1 }], 10);
+  page([{ role: 'user', text: '重复', at: 1 }], 9);
+  assert.equal(sent.length, 22);
+  assert.equal(el('messages').children.length, 1);
+  assert.match(el('historyStatus').textContent, /1 条.*暂停/);
+});
+
+test('M1.8 pausing a queued load preserves the cursor and old replies do not confirm a new send', (t) => {
+  const { viewer, sent, el, page, type, enter, reply } = setup(t);
+  const desk: Activity = { ...row, root: 'lead', name: '小林', readable: true, delivery: { mode: 'steer', key: 'turn' } };
+  const previous = { role: 'assistant' as const, text: '已有回复', at: Date.now() + 100 };
+  viewer.open(desk);
+  page([previous], 50);
+  assert.match(el('messages').children[0].children[0].textContent, /小林 · Codex/);
+  type('新指令');
+  enter();
+  reply(sent[1], 'accepted');
+  page([previous], 50);
+  assert.match(el('delivery').textContent, /等待/);
+  t.mock.timers.tick(3000);
+  el('loadHistory').onclick();
+  el('loadHistory').onclick();
+  page([{ ...previous, text: '后台更新', at: Date.now() }], 99);
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 4);
+  assert.match(el('loadHistory').textContent, /继续/);
+  el('loadHistory').onclick();
+  assert.equal(sent.at(-1)!.before, 50);
+  page([{ role: 'user', text: '先前消息', at: 1 }]);
+  t.mock.timers.tick(3000);
+  page([{ ...previous, text: '新回复', at: Date.now() }], 99);
+  assert.match(el('delivery').textContent, /新的公开回复/);
+});
+
+test('M1.8 sending from the bottom after pausing history polls the latest page only', (t) => {
+  const { viewer, sent, el, page, type, enter, reply } = setup(t);
+  const desk: Activity = { ...row, readable: true, delivery: { mode: 'steer', key: 'turn' } };
+  const recent = { role: 'user' as const, text: '最近', at: 2 };
+  viewer.open(desk);
+  page([recent], 60);
+  Object.assign(el('chat'), { scrollHeight: 600, clientHeight: 200, scrollTop: 0 });
+  el('loadHistory').onclick();
+  el('loadHistory').onclick();
+  page([{ ...recent, text: '之前', at: 1 }], 40);
+  el('chat').scrollTop = 400;
+  el('chat').onscroll();
+  type('继续');
+  enter();
+  reply(sent[2], 'accepted');
+  assert.equal(sent.at(-1)!.type, 'conversation');
+  assert.equal(sent.at(-1)!.before, undefined);
+  page([recent], 60);
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 5);
+  assert.equal(sent.at(-1)!.before, undefined);
+  page([recent, { role: 'assistant', text: '收到', at: Date.now() }], 60);
+  assert.match(el('delivery').textContent, /新的公开回复/);
+});
+
+test('M1.8 activity during a batch refreshes once after returning to the bottom', (t) => {
+  const { viewer, sent, el, page } = setup(t);
+  const desk = { ...row, readable: true };
+  const recent = { role: 'user' as const, text: '最近', at: 3 };
+  viewer.open(desk);
+  page([recent], 60);
+  Object.assign(el('chat'), { scrollHeight: 600, clientHeight: 200, scrollTop: 0 });
+  el('loadHistory').onclick();
+  viewer.sync({ ...desk, at: 77 });
+  viewer.sync({ ...desk, at: 78 });
+  page([{ ...recent, text: '之前', at: 2 }], 40);
+  page([{ ...recent, text: '最早', at: 1 }]);
+  viewer.sync({ ...desk, at: 78 });
+  assert.equal(sent.length, 3);
+  el('chat').scrollTop = 400;
+  el('chat').onscroll();
+  assert.equal(sent.length, 4);
+  assert.equal(sent.at(-1)!.before, undefined);
+  page([recent, { role: 'assistant', text: '刷新后', at: 78 }], 60);
+  viewer.sync({ ...desk, at: 78 });
+  el('chat').onscroll();
+  assert.equal(sent.length, 4);
+  assert.match(el('historyStatus').textContent, /4 条/);
+});
+
+test('M1.8 switching targets serializes reads, ignores late results and cancels the load on disconnect', (t) => {
+  const { viewer, sent, el, page, type, draft } = setup(t);
+  const desk: Activity = { ...row, readable: true, delivery: { mode: 'steer', key: 'fresh' } };
+  viewer.open({ ...row, readable: true });
+  page([], undefined);
+  el('messagesTab').onclick();
+  page([{ role: 'user', text: '旧会话', at: 2 }], 12);
+  el('loadHistory').onclick();
+  assert.equal(sent.length, 3);
+  viewer.sync(desk);
+  assert.equal(sent.length, 3);
+  page([{ role: 'user', text: '已失效', at: 1 }], 10);
+  assert.equal(sent.length, 4);
+  assert.equal(sent.at(-1)!.before, undefined);
+  page([{ role: 'user', text: '当前会话', at: 4 }], 8);
+  type('保留草稿');
+  el('loadHistory').onclick();
+  viewer.disconnected();
+  assert.equal(el('loadHistory').disabled, true);
+  page([{ role: 'user', text: '断线前', at: 3 }], 5);
+  viewer.sync(desk);
+  assert.equal(sent.length, 6);
+  assert.equal(sent.at(-1)!.before, undefined);
+  assert.equal(draft.value, '保留草稿');
+  page([{ role: 'user', text: '重连', at: 5 }], 8);
+  assert.equal(el('messages').children.length, 1);
+  assert.equal(el('messages').children[0].children[1].textContent, '重连');
+  assert.match(el('loadHistory').textContent, /加载全部/);
+  el('loadHistory').onclick();
+  el('workTab').onclick();
+  page([{ role: 'user', text: '切换中', at: 3 }], 5);
+  assert.equal(el('historyBar').hidden, true);
+  assert.equal(sent.length, 7);
+});
+
+test('M1.8 direct member dictation and keyboard target the same thread and never leak to a relay', (t) => {
+  const { viewer, sent, el, draft, enter, reply, type } = setup(t);
+  let active: Speech;
+  class Speech {
+    onresult?: (e: unknown) => void;
+    start() { active = this; }
+    abort() {}
+  }
+  stub(t, 'confirm', () => true);
+  stub(t, 'SpeechRecognition', Speech);
+  const direct: Activity = {
+    ...row, root: 'lead', source: 'swarm', delivery: { key: 'member', stable: 'same', mode: 'steer' },
+  };
+  const relay: Activity = { ...direct, delivery: { key: 'owner', stable: 'same', mode: 'relay' } };
+  viewer.open(direct);
+  assert.match(el('route').textContent, /直达成员.*当前轮次/);
+  el('speakDraft').onclick();
+  const say = { results: [{ isFinal: true, 0: { transcript: '核对' } }] };
+  active!.onresult!(say);
+  assert.equal(draft.value, '核对');
+  assert.equal(sent.length, 0);
+  type(draft.value + '测试');
+  enter();
+  assert.equal(sent[0].text, '核对测试');
+  assert.equal(sent[0].target, 'member');
+  reply(sent[0], 'accepted');
+  el('speakDraft').onclick();
+  const late = active!.onresult!;
+  type('仅给成员');
+  viewer.sync(relay);
+  late(say);
+  assert.equal(draft.value, '');
+  assert.match(el('route').textContent, /负责人转达/);
+  assert.doesNotMatch(el('route').textContent, /直达成员/);
+  type('请转达');
+  el('sendDraft').onclick();
+  assert.equal(sent[1].target, 'owner');
+  viewer.sync(direct);
+  reply(sent[1], 'queued');
+  assert.equal(draft.value, '仅给成员');
+  assert.doesNotMatch(el('delivery').textContent, /queued/);
+});
+
+test('M1.8 a selected member reappearing after a scan gap reopens with fresh history and target only', (t) => {
+  const { viewer, sent, el, page, draft, type, enter, reply } = setup(t);
+  const desk: Activity = { ...row, root: 'lead', readable: true, delivery: { mode: 'wake', key: 'idle' } };
+  const current: Activity = { ...desk, delivery: { mode: 'steer', key: 'running' } };
+  viewer.open(desk);
+  page([{ role: 'user', text: '旧记录', at: 2 }], 60);
+  type('唤醒');
+  enter();
+  el('loadHistory').onclick();
+  viewer.sync(undefined);
+  viewer.sync(undefined);
+  viewer.sync({ ...current, id: 'other' });
+  enter();
+  assert.equal(el('threadPanel').hidden, true);
+  assert.equal(sent.length, 3);
+  viewer.sync(current);
+  assert.equal(el('threadPanel').hidden, false);
+  assert.equal(el('draftBar').hidden, false);
+  assert.equal(draft.value, '');
+  type('继续');
+  reply(sent[1], 'accepted');
+  assert.equal(draft.value, '继续');
+  assert.equal(el('delivery').hidden, true);
+  page([{ role: 'assistant', text: '过期页', at: 1 }], 30);
+  assert.equal(sent.length, 4);
+  assert.equal(sent[3].type, 'conversation');
+  assert.equal(sent[3].before, undefined);
+  page([{ role: 'assistant', text: '已返回', at: 3 }]);
+  assert.equal(el('messages').children.length, 1);
+  assert.equal(el('messages').children[0].children[1].textContent, '已返回');
+  enter();
+  assert.equal(sent[4].target, 'running');
+  viewer.sync(undefined);
+  viewer.close();
+  viewer.sync(current);
+  assert.equal(el('threadPanel').hidden, true);
+  assert.equal(sent.length, 5);
+});
+
+test('M1.8 a returning member recognizes only new public replies and drops stale wait text', (t) => {
+  const { viewer, sent, el, page, type, enter } = setup(t);
+  const desk: Activity = {
+    ...row, root: 'lead', readable: true, delivery: { mode: 'wake', key: 'idle', stable: 'same' },
+  };
+  const active: Activity = { ...desk, delivery: { mode: 'steer', key: 'running', stable: 'same' } };
+  const old = { role: 'assistant' as const, text: '已有回复', at: Date.now() + 100 };
+  viewer.open(desk);
+  page([old]);
+  type('第二次唤醒');
+  enter();
+  viewer.delivery({
+    type: 'delivery', id: desk.id, target: 'idle', nonce: sent[1].nonce!,
+    state: 'accepted', message: 'Codex 已在原会话开始新一轮，等待回复。',
+  });
+  page([old]);
+  viewer.sync(undefined);
+  viewer.sync(active);
+  page([old, { role: 'user', text: '第二次唤醒', at: Date.now() + 200 }]);
+  assert.doesNotMatch(el('delivery').textContent, /有新的公开回复/);
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 5);
+  const fresh = { ...old, text: '新回复', at: Date.now() };
+  page([old, fresh]);
+  assert.match(el('delivery').textContent, /开始新一轮.*有新的公开回复/);
+  assert.doesNotMatch(el('delivery').textContent, /等待/);
+  viewer.sync(undefined);
+  viewer.sync(desk);
+  page([old, fresh]);
+  t.mock.timers.tick(120_000);
+  assert.doesNotMatch(el('delivery').textContent, /等待/);
+  assert.equal(sent.length, 6);
+  assert.equal(sent.filter((r) => r.type === 'intervene').length, 1);
 });

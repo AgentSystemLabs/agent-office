@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Activity, Conversation, WorkStep } from '../../shared/m1.js';
 import { safeDetail, safeMessage } from '../m1/detail.js';
 import { conversationPage } from './conversation.js';
+import { availableMembers, desktopText, type SearchText } from './agy-history.js';
 
 const recent = 300_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -64,9 +65,12 @@ function summaries(buf: Buffer, projects?: ReadonlySet<string>) {
   const roots = new Set(Array.from(projects ?? [], folderKey).filter(Boolean));
   for (const [tag, value] of fields(buf)) {
     if (tag !== 1) continue;
-    const entry = message(value), thread = string(entry[1]);
+    const entry = message(value),
+      thread = string(entry[1]);
     if (!uuid.test(thread) || !Buffer.isBuffer(entry[2])) continue;
-    const row = message(entry[2]), time = message(row[3]), nanos = time[2] ?? 0;
+    const row = message(entry[2]),
+      time = message(row[3]),
+      nanos = time[2] ?? 0;
     if (typeof time[1] !== 'number' || typeof nanos !== 'number' || nanos >= 1e9) continue;
     const at = time[1] * 1000 + Math.floor(nanos / 1e6);
     const idle = now - at > recent;
@@ -78,20 +82,38 @@ function summaries(buf: Buffer, projects?: ReadonlySet<string>) {
     if (idle && (!folder || !roots.has(folderKey(folder)))) continue;
 
     // Desktop summary: workspace URI (9.1), parent/root IDs (17.5/6) and agent (17.8).
-    const meta = message(row[17]), parent = string(meta[5]), root = string(meta[6]);
+    const meta = message(row[17]),
+      parent = string(meta[5]),
+      root = string(meta[6]);
     if (!uuid.test(root) || (root !== thread && (!uuid.test(parent) || parent === thread))) continue;
     const agent = message(meta[8]);
     const swarm = root !== thread && string(agent[1]) === 'worker' && string(agent[2]).startsWith('Swarm Worker (');
     const label = root === thread ? 'Antigravity' : swarm ? 'Swarm 子成员' : '子成员';
-    rows.push({ thread, root: key(root), id: key(thread), at, active: row[5] === 2, idle, label, project: folder });
+    rows.push({
+      thread,
+      parent,
+      root: key(root),
+      id: key(thread),
+      at,
+      active: row[5] === 2,
+      idle,
+      label,
+      project: folder,
+    });
   }
-  const counts = new Map<string, number>();
-  return rows.sort((a, b) => b.at - a.at).filter(row => {
-    if (!row.idle) return true;
-    const folder = folderKey(row.project), count = counts.get(folder) ?? 0;
-    counts.set(folder, count + 1);
-    return count < 8;
-  }).slice(0, 128);
+  const families = new Map<string, Set<string>>();
+  return rows
+    .sort((a, b) => b.at - a.at)
+    .filter((row) => {
+      if (!row.idle) return true;
+      const folder = folderKey(row.project),
+        groups = families.get(folder) ?? new Set<string>();
+      if (groups.size >= 8 && !groups.has(row.root)) return false;
+      groups.add(row.root);
+      families.set(folder, groups);
+      return true;
+    })
+    .slice(0, 128);
 }
 
 function tool(name: unknown) {
@@ -196,63 +218,126 @@ export function officeReplySuffix(tag: string) {
     '<office-reply id="' + tag + '">正文</office-reply>';
 }
 
-function publicMessage(line: string, receipts?: ReadonlySet<string>): Conversation['messages'][number] | undefined {
+function publicMessage(
+  line: string,
+  receipts?: ReadonlySet<string>,
+  indexed?: Map<number, SearchText>,
+): Conversation['messages'][number] | undefined {
   const event = parse(line);
-  if (event?.status !== 'DONE' || event.truncated_fields || event.truncated || event.tool_calls ||
-      event.hidden || event.internal || event.synthetic || event.visible === false || event.public === false ||
-      event.private || (event.visibility != null && event.visibility !== 'public') ||
-      event.recipient || typeof event.content !== 'string' || typeof event.created_at !== 'string') return;
+  if (
+    event?.status !== 'DONE' ||
+    event.truncated_fields ||
+    event.truncated ||
+    event.hidden ||
+    event.internal ||
+    event.synthetic ||
+    event.visible === false ||
+    event.public === false ||
+    event.private ||
+    (event.visibility != null && event.visibility !== 'public') ||
+    event.recipient ||
+    typeof event.content !== 'string' ||
+    typeof event.created_at !== 'string'
+  )
+    return;
   const at = Date.parse(event.created_at);
   if (!(at > 0 && at <= Date.now())) return;
   const reply = event.type === 'PLANNER_RESPONSE';
+  const published = indexed?.get(event.step_index);
   let body: string;
   if (reply) {
-    // Planner text is private by default. Only accept a whole, explicitly addressed office reply.
-    if (!receipts?.size || event.source !== 'MODEL' || event.is_complete_response === false ||
-        (event.role != null && event.role !== 'assistant') || (event.channel != null && event.channel !== 'final') ||
-        (event.phase != null && event.phase !== 'final_answer') || (event.target != null && event.target !== 'TARGET_USER')) return;
+    if (
+      event.source !== 'MODEL' ||
+      event.is_complete_response === false ||
+      (event.role != null && event.role !== 'assistant') ||
+      (event.channel != null && event.channel !== 'final') ||
+      (event.phase != null && event.phase !== 'final_answer') ||
+      (event.target != null && event.target !== 'TARGET_USER')
+    )
+      return;
     const match = /^<office-reply id="([a-f0-9-]{36})">([^<>]+)<\/office-reply>$/.exec(event.content);
-    if (!match || !uuid.test(match[1]) || !receipts.has(match[1])) return;
-    body = match[2];
+    // An unmarked response is visible only when the desktop independently published
+    // the exact same text for this step. Never infer visibility from planner status.
+    if (published?.role === 'assistant' && published.text === event.content.trim()) {
+      body = match && uuid.test(match[1]) ? match[2] : published.text;
+    } else {
+      if (event.tool_calls || !match || !uuid.test(match[1]) || !receipts?.has(match[1])) return;
+      body = match[2];
+    }
   } else {
-    if (event.type !== 'USER_INPUT' || event.source !== 'USER_EXPLICIT' || event.thinking ||
-        (event.channel != null && event.channel !== 'user') || (event.role != null && event.role !== 'user')) return;
+    if (
+      event.type !== 'USER_INPUT' ||
+      event.source !== 'USER_EXPLICIT' ||
+      event.thinking ||
+      event.tool_calls ||
+      (event.channel != null && event.channel !== 'user') ||
+      (event.role != null && event.role !== 'user')
+    )
+      return;
     const request = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(event.content);
     body = request?.[1].trimEnd() ?? event.content;
-    if (receipts?.size && body.endsWith('</office-reply>')) {
-      for (const id of receipts) {
+    if (body.endsWith('</office-reply>')) {
+      const id = /<office-reply id="([a-f0-9-]{36})">正文<\/office-reply>$/.exec(body)?.[1];
+      if (id && (receipts?.has(id) || (published?.role === 'user' && published.text === body.trim()))) {
         const suffix = officeReplySuffix(id);
         if (uuid.test(id) && body.endsWith(suffix)) {
           body = body.slice(0, -suffix.length);
-          break;
         }
       }
     }
   }
-  if (/#\s*(?:AGENTS\.md instructions|Context from my IDE setup)|^Message Type:\s*(?:MESSAGE|NEW_TASK|FINAL_ANSWER)/im.test(body) ||
-      /<\s*\/?(?:USER_REQUEST|ADDITIONAL_METADATA|SYSTEM\w*|(?:\w+_)?CONTEXT|USER_INFO|TOOL_\w+|(?:\w+_)?INSTRUCTIONS|DEVELOPER\w*)\b/i.test(body)) return;
+  if (
+    /#\s*(?:AGENTS\.md instructions|Context from my IDE setup)|^Message Type:\s*(?:MESSAGE|NEW_TASK|FINAL_ANSWER)/im.test(
+      body,
+    ) ||
+    /<\s*\/?(?:USER_REQUEST|ADDITIONAL_METADATA|SYSTEM\w*|(?:\w+_)?CONTEXT|USER_INFO|TOOL_\w+|(?:\w+_)?INSTRUCTIONS|DEVELOPER\w*)\b/i.test(
+      body,
+    )
+  )
+    return;
   const text = safeMessage(body);
   if (text) return { at, role: reply ? 'assistant' : 'user', text };
 }
 
-export async function conversation(home: string, thread: string, before?: number,
-  opts?: { projects?: ReadonlySet<string>; receipts?: ReadonlySet<string> }): Promise<Conversation> {
-  if (typeof thread !== 'string' || !uuid.test(thread) ||
-      (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))) return { messages: [] };
+// A cursor must never be reused against a different file when desktop logs rotate.
+const fullCursor = 2 ** 48;
+export async function conversation(
+  home: string,
+  thread: string,
+  before?: number,
+  opts?: { projects?: ReadonlySet<string>; receipts?: ReadonlySet<string> },
+): Promise<Conversation> {
+  if (
+    typeof thread !== 'string' ||
+    !uuid.test(thread) ||
+    (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))
+  )
+    return { messages: [] };
   const dir = path.join(home, 'antigravity');
   const index = await readIndex(path.join(dir, 'agyhub_summaries_proto.pb')).catch(() => undefined);
-  const row = index && summaries(index.buf, opts?.projects).find(row => row.thread === thread);
+  const row = index && summaries(index.buf, opts?.projects).find((row) => row.thread === thread);
   if (!row) return { messages: [] };
   const brain = await realpath(path.join(dir, 'brain')).catch(() => '');
   if (!brain || /^[\\/]{2}/.test(brain)) return { messages: [] };
-  // Recheck the latest activity and read the page from the very same file.
-  const page = await withFile(transcript(brain, thread), async fd => {
-    // Recheck a large final tool record without increasing the polling window.
-    const current = await latest(fd, row) ?? await latest(fd, row, undefined, 4 * 1024 * 1024);
-    if (!current || (before !== undefined && before > current.evidence.size)) return;
-    return conversationPage(fd, before ?? current.evidence.size, line => publicMessage(line, opts?.receipts));
-  }).catch(() => undefined);
-  return page ?? { messages: [] };
+  const file = transcript(brain, thread);
+  const indexed = await desktopText(dir, thread).catch(() => undefined);
+  const pageFrom = (full: boolean) =>
+    withFile(full ? path.join(path.dirname(file), 'transcript_full.jsonl') : file, async (fd) => {
+      const current = (await latest(fd, row)) ?? (await latest(fd, row, undefined, 4 * 1024 * 1024));
+      if (!current || current.evidence.size >= fullCursor) return;
+      const end = before === undefined ? current.evidence.size : before - (full ? fullCursor : 0);
+      if (end <= 0 || end > current.evidence.size) return;
+      const page = await conversationPage(fd, end, (line) => publicMessage(line, opts?.receipts, indexed));
+      if (full && page.before) page.before += fullCursor;
+      page.history = full && indexed ? 'desktop' : 'partial';
+      return page;
+    }).catch(() => undefined);
+  if (before === undefined || before >= fullCursor) {
+    const page = await pageFrom(true);
+    if (page) return page;
+    if (before !== undefined) return { messages: [] };
+  }
+  return (await pageFrom(false)) ?? { messages: [] };
 }
 
 type Evidence = { identity: string; size: number; at: number };
@@ -296,12 +381,14 @@ async function latest(fd: FileHandle, { active, idle }: { active: boolean; idle:
 export function createSource(home: string, projects?: ReadonlySet<string>): () => Promise<Activity[]> {
   const dir = path.join(home, 'antigravity');
   const index = path.join(dir, 'agyhub_summaries_proto.pb');
-  let stamp = '', expires = 0, rows: ReturnType<typeof summaries> = [];
+  let stamp = '',
+    expires = 0,
+    rows: ReturnType<typeof summaries> = [];
   let cache = new Map<string, Evidence>();
   return async () => {
     const previous = cache;
     cache = new Map();
-    const stat = await lstat(index).catch(e => {
+    const stat = await lstat(index).catch((e) => {
       if (e.code !== 'ENOENT') throw e;
     });
     if (!stat?.isFile()) return [];
@@ -310,7 +397,7 @@ export function createSource(home: string, projects?: ReadonlySet<string>): () =
       const data = await readIndex(index);
       if (!data) return [];
       rows = summaries(data.buf, projects);
-      expires = Math.min(...rows.filter(row => !row.idle).map(row => row.at + recent));
+      expires = Math.min(...rows.filter((row) => !row.idle).map((row) => row.at + recent));
       stamp = current;
     }
     const items: Activity[] = [];
@@ -319,14 +406,29 @@ export function createSource(home: string, projects?: ReadonlySet<string>): () =
     // Reject individual session redirects below that root in withFile().
     const brain = await realpath(path.join(dir, 'brain'));
     if (/^[\\/]{2}/.test(brain)) return items;
-    for (const { at, active, idle, label, ...row } of rows) {
-      const event = await withFile(transcript(brain, row.thread), fd =>
-        latest(fd, { active, idle }, previous.get(row.thread))).catch(() => undefined);
+    const allowed = await availableMembers(
+      dir,
+      rows.filter((row) => row.id !== row.root),
+    ).catch(() => undefined);
+    for (const { at, active, idle, label, parent: _, ...row } of rows) {
+      if (idle && row.id !== row.root && allowed && !allowed.has(row.thread)) continue;
+      const event = await withFile(transcript(brain, row.thread), (fd) =>
+        latest(fd, { active, idle }, previous.get(row.thread)),
+      ).catch(() => undefined);
       if (!event) continue;
       const { evidence, category, ...activity } = event;
       cache.set(row.thread, evidence);
-      items.push({ ...row, ...activity, provider: 'agy', source: 'agy',
-        name: label + ' · ' + row.id.slice(-6), detail: 'Antigravity 桌面 · ' + (category ?? activity.status) });
+      const blocked =
+        row.id !== row.root && !allowed?.has(row.thread) ? '只读 · 子成员已结束或无法复核父会话' : undefined;
+      items.push({
+        ...row,
+        ...activity,
+        provider: 'agy',
+        source: 'agy',
+        blocked,
+        name: label + ' · ' + row.id.slice(-6),
+        detail: 'Antigravity 桌面 · ' + (category ?? activity.status),
+      });
     }
     return items;
   };
