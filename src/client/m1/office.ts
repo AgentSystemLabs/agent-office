@@ -6,7 +6,17 @@ import { voiceInput } from './voice';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
 import { TERM_THEME } from '../ui/termtheme';
-import { COLS, ROWS, names, type Activity, type Request, type Update, type Seat, type Provider } from '../../shared/m1';
+import {
+  COLS,
+  ROWS,
+  ROOM_SLOTS,
+  names,
+  type Activity,
+  type Request,
+  type Update,
+  type Seat,
+  type Provider,
+} from '../../shared/m1';
 import { createHall } from '../discovery/hall';
 import { reconnect } from './reconnect';
 import { displaySteps, headline, mergeHistory } from './activity';
@@ -182,7 +192,7 @@ let events: Activity[] = [];
 function refresh(i: number) {
   describe(
     localDesks[i],
-    i % 6,
+    (i % ROOM_SLOTS) % 6,
     seats[i],
     events.find((e) => e.seat === i),
     !!screens[i],
@@ -222,6 +232,7 @@ function arrangeFloor(scanning = true) {
 }
 function activities(items: Activity[], scanning = false) {
   events = items;
+  if (!scanning) viewer.sync(items.find((item) => item.id === selectedId));
   const visible = new Set(items.map((item) => item.id));
   for (const key of records.keys()) if (!visible.has(key)) records.delete(key);
   for (const key of historyByMember.keys()) if (!visible.has(key)) historyByMember.delete(key);
@@ -283,7 +294,7 @@ function updateDesk() {
   const i = focus,
     seat = activeSlot >= 0 ? seats[activeSlot] : undefined,
     event = seat ? events.find((e) => e.seat === activeSlot) : events.find((e) => e.id === selectedId);
-  if (!seat) viewer.sync(event);
+
   byId('label').textContent = '0' + (i + 1) + '　/　' + (seat ? 'LOCAL TERMINAL' : 'DESKTOP · READ ONLY');
   byId('controls').hidden = !seat;
   termBox.hidden = !seat || seat.state === 'idle';

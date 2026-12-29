@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { combine, watchSources } from '../src/server/m1/discovery.js';
 import { safeMessage, safeProse } from '../src/server/m1/detail.js';
 import { mergeHistory, headline } from '../src/client/m1/activity.js';
+import { threadViewer } from '../src/client/m1/thread.js';
 import type { Activity } from '../src/shared/m1.js';
 import type { Update, Request } from '../src/shared/m1.js';
 
@@ -140,6 +141,57 @@ test('M1.5 filters sensitive material and commands out of summary text', () => {
   assert.doesNotMatch(safeProse('查看 C:\\temp\\private\\log.txt，检查 /home/private/file。'), /private/);
   assert.doesNotMatch(safeProse('日志 https://example.invalid/private 发送至 private@example.org'), /private/);
   assert.equal(safeProse('检查完成。~~~private'), '检查完成。');
+});
+
+test('M1.5 conversation retries after reconnect and coalesces updates during a read', (t) => {
+  const elements = new Map();
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      getElementById(id: string) {
+        if (!elements.has(id))
+          elements.set(id, { setAttribute() {}, replaceChildren() {}, classList: { toggle() {} } });
+        return elements.get(id);
+      },
+    },
+  });
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'document', saved);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  const sent: Request[] = [];
+  const viewer = threadViewer(
+    (m) => sent.push(m),
+    () => {},
+  );
+  const row: Activity = {
+    id: 'one',
+    root: 'one',
+    provider: 'codex',
+    name: 'dev',
+    at: 1,
+    status: '工作中',
+    detail: '',
+    readable: true,
+  };
+  const reply = (i: number) =>
+    viewer.receive({ type: 'conversation', id: 'one', request: sent[i].request!, page: { messages: [] } });
+  viewer.open(row);
+  viewer.disconnected();
+  reply(0);
+  assert.equal(sent.length, 1);
+  viewer.sync(row);
+  assert.equal(sent.length, 2);
+  viewer.sync({ ...row, at: 2 });
+  viewer.sync({ ...row, at: 3 });
+  assert.equal(sent.length, 2);
+  reply(1);
+  assert.equal(sent.length, 3);
+  viewer.open({ ...row, id: 'two' });
+  reply(2);
+  assert.equal(sent.length, 4);
+  assert.equal(elements.get('messages').textContent, '正在读取此会话…');
 });
 
 test('M1 reloading a reused port never transfers keyboard ownership to a same-name project', () => {

@@ -11,6 +11,8 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
   let row: Activity | undefined;
   let seq = 0,
     busy = false,
+    pending = false,
+    offline = false,
     work = false,
     older = false,
     before: number | undefined;
@@ -23,7 +25,12 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
     el('desk').classList.toggle('chatMode', !!row && !work);
   }
   function request(previous = false) {
-    if (!row?.readable || busy) return;
+    if (!row?.readable) return;
+    if (busy || offline) {
+      if (!previous) pending = true;
+      return;
+    }
+    pending = false;
     busy = true;
     older = previous;
     send({ type: 'conversation', id: row.id, request: ++seq, i: -1, before: previous ? before : undefined });
@@ -54,6 +61,7 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
     draft.value = '';
     seq++;
     busy = false;
+    pending = false;
     items = [];
     before = undefined;
     messages.replaceChildren();
@@ -62,9 +70,11 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
   }
   return {
     close,
-    disconnected(){
+    disconnected() {
       seq++;
-      busy=false;
+      busy = false;
+      offline = true;
+      pending = true;
     },
     open(item: Activity) {
       close();
@@ -83,6 +93,7 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
       if (!work) request();
     },
     sync(item?: Activity) {
+      offline = false;
       if (!row) return;
       if (!item || item.id !== row.id) {
         close();
@@ -93,13 +104,14 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
       el('original').hidden = !item.readable || item.provider !== 'codex';
       el('messagesTab').hidden = !item.readable;
       if (!item.readable) show(true);
-      if (changed && !work && !busy) request();
+      if ((changed || pending) && !work) request();
     },
     receive(m: Extract<Update, { type: 'conversation' }>) {
       if (!row || row.id !== m.id || m.request !== seq) return;
       busy = false;
       if (m.error) {
         messages.textContent = m.error;
+        if (pending && !work) request();
         return;
       }
       const height = chat.scrollHeight,
@@ -138,6 +150,7 @@ export function threadViewer(send: (request: Request) => void, notice: (text: st
       }
       if (older) chat.scrollTop = top + chat.scrollHeight - height;
       else if (tail || first) chat.scrollTop = chat.scrollHeight;
+      if (pending && !work) request();
     },
   };
 }
