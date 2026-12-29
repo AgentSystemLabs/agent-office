@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Activity, Conversation, WorkStep } from '../../shared/m1.js';
 import { safeDetail, safeMessage } from '../m1/detail.js';
+import { conversationPage } from './conversation.js';
 
 const recent = 300_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -158,14 +159,12 @@ async function withFile<T>(file: string, consume: (fd: FileHandle) => Promise<T>
   }
 }
 
-async function read(fd: FileHandle, size: number, tail = false, before?: number) {
+async function read(fd: FileHandle, size: number, tail = false) {
   const stat = await fd.stat();
   if (!stat.isFile() || stat.nlink !== 1) return;
   if (!tail && stat.size > size) throw Error('Antigravity 索引过大');
-  const end = before ?? stat.size;
-  if (end > stat.size) return;
-  const buf = Buffer.alloc(Math.min(end, size));
-  const start = end - buf.length;
+  const buf = Buffer.alloc(Math.min(stat.size, size));
+  const start = stat.size - buf.length;
   const { bytesRead } = await fd.read(buf, 0, buf.length, start);
   if (bytesRead !== buf.length) throw Error('Antigravity 索引正在更新');
   return { buf, start, stat };
@@ -205,34 +204,18 @@ export async function conversation(home: string, thread: string, before?: number
   if (!brain || /^[\\/]{2}/.test(brain)) return { messages: [] };
   // Recheck the latest activity and read the page from the very same file.
   const page = await withFile(transcript(brain, thread), async fd => {
-    if (!await latest(fd, false)) return;
-    return read(fd, 512 * 1024, true, before);
+    // Recheck a large final tool record without increasing the polling window.
+    const current = await latest(fd, false) ?? await latest(fd, false, undefined, 4 * 1024 * 1024);
+    if (!current || (before !== undefined && before > current.evidence.size)) return;
+    return conversationPage(fd, before ?? current.evidence.size, explicitInput);
   }).catch(() => undefined);
-  if (!page) return { messages: [] };
-  const messages: Conversation['messages'] = [];
-  const { buf, start } = page;
-  // Walk complete JSONL records backwards. The next offset excludes every record already returned.
-  let end = buf.lastIndexOf(10), length = 0;
-  while (end >= 0 && messages.length < 40 && length < 64 * 1024) {
-    const previous = end ? buf.lastIndexOf(10, end - 1) : -1;
-    if (previous < 0 && start) break;
-    const item = explicitInput(buf.toString('utf8', previous + 1, end));
-    if (item) {
-      messages.push(item);
-      length += item.text.length;
-    }
-    end = previous;
-  }
-  // One oversized record may occupy the whole window. Skip its fragment and still advance.
-  const next = start + (end + 1 === buf.length ? 0 : end + 1);
-  messages.reverse().sort((a, b) => a.at - b.at);
-  return next ? { messages, before: next } : { messages };
+  return page ?? { messages: [] };
 }
 
 type Evidence = { identity: string; size: number; at: number };
 
-async function latest(fd: FileHandle, active: boolean, last?: Evidence) {
-  const tail = await read(fd, 128 * 1024, true);
+async function latest(fd: FileHandle, active: boolean, last?: Evidence, tailSize = 128 * 1024) {
+  const tail = await read(fd, tailSize, true);
   if (!tail) return;
   const { buf, start, stat } = tail;
   const identity = [stat.dev, stat.ino, stat.birthtimeMs].join('-');

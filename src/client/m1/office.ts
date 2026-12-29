@@ -43,7 +43,7 @@ let autoSelect = true;
 let activeSlot = -1;
 const localSeat = (i: number) =>
   i >= 0 && (focus === i && desk.open ? activeSlot >= 0 : !!selected && selected.base >= 0 && !selected.people[i]);
-const viewer = threadViewer(send, notice);
+const viewer = threadViewer(send, notice, () => voice.cancel());
 const voice = voiceInput(notice, (text) => {
   if (owned() && seats[activeSlot].state === 'running') terminals[activeSlot].paste(text);
 });
@@ -295,7 +295,7 @@ function updateDesk() {
     seat = activeSlot >= 0 ? seats[activeSlot] : undefined,
     event = seat ? events.find((e) => e.seat === activeSlot) : events.find((e) => e.id === selectedId);
 
-  byId('label').textContent = '0' + (i + 1) + '　/　' + (seat ? 'LOCAL TERMINAL' : 'DESKTOP · READ ONLY');
+  byId('label').textContent = '0' + (i + 1) + '　/　' + (seat ? 'LOCAL TERMINAL' : 'DESKTOP SESSION');
   byId('controls').hidden = !seat;
   termBox.hidden = !seat || seat.state === 'idle';
   const pending = seat && owned() && (seat.state === 'idle' || seat.state === 'exit') && select.value !== seat.provider;
@@ -322,9 +322,7 @@ function updateDesk() {
       ? '项目目录　' + selected?.folder + '　·　此电脑独立运行一个会话，离开工位后会继续运行。'
       : '已停止接收此成员的活动。';
   if (!seat) {
-    byId('hint').textContent = connected
-      ? '外部会话 · 请在原窗口粘贴指令并发送'
-      : '连接中断 · 上方为最后一次同步的活动';
+    byId('hint').textContent = connected ? '桌面会话 · 输入方式取决于当前工位' : '连接中断 · 上方为最后一次同步的活动';
     return;
   }
   const active = ['running', 'starting', 'stopping'].includes(seat.state);
@@ -385,6 +383,9 @@ function receive(m: Update) {
       if (activeSlot >= 0 && selected) send({ type: 'acquire', i: activeSlot, folder: selected.folder });
       break;
     }
+    case 'delivery':
+      viewer.delivery(m);
+      break;
     case 'conversation':
       viewer.receive(m);
       break;

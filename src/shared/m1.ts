@@ -3,6 +3,7 @@ import type { Run } from './protocol.js';
 export type Provider = 'codex' | 'agy';
 export const ROOM_SLOTS = 512;
 export interface Conversation {
+  skipped?: boolean;
   messages: { at: number; role: 'user' | 'assistant'; text: string }[];
   before?: number;
 }
@@ -13,6 +14,9 @@ export interface WorkStep {
 }
 export const stepNames = { task: '任务', progress: '进展', tool: '操作', result: '结果', file: '文件' };
 export interface Activity {
+  delivery?: { key: string; stable?: string; mode: 'queue' | 'hook' | 'relay' | 'steer' };
+  blocked?: string;
+  setup?: boolean;
   readable?: boolean;
   steps?: WorkStep[];
   id: string;
@@ -46,6 +50,14 @@ export interface Picture {
   full: boolean;
 }
 export type Update =
+  | {
+      type: 'delivery';
+      id: string;
+      target: string;
+      nonce: string;
+      state: 'queued' | 'accepted' | 'failed' | 'unknown' | 'expired' | 'picked';
+      message: string;
+    }
   | { type: 'conversation'; id: string; request: number; page: Conversation; error?: string }
   | { type: 'init'; project: string; folder: string }
   | { type: 'status'; i: number; seat: Seat }
@@ -74,7 +86,11 @@ export type Request = {
     | 'hooks'
     | 'observe'
     | 'conversation'
+    | 'intervene'
+    | 'enable-bridge'
     | 'open-original';
+  target?: string;
+  nonce?: string;
   id?: string;
   request?: number;
   before?: number;

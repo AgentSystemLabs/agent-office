@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Office · 桌面会话 M1.5</title>
+    <title>Agent Office · 桌面会话 M1.6</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2236'/%3E%3Cpath d='M5 24 14 7h4l9 17h-5l-6-12-6 12' fill='%23ff9069'/%3E%3C/svg%3E"
@@ -94,17 +94,30 @@
         <div class="toolbar">
           <button id="messagesTab">会话</button>
           <button id="workTab">工作记录</button>
+          <small id="oversized" hidden>单条记录过大，部分内容请在桌面查看。</small>
           <button id="original">打开 Codex 原会话 ↗</button>
         </div>
         <div id="chat" tabindex="0">
           <button id="earlier">加载更早消息</button>
           <div id="messages"></div>
         </div>
-        <div class="toolbar" id="draftBar">
-          <textarea id="draft" rows="2" aria-label="干预指令" placeholder="写下调整要求，复制后到原会话粘贴发送"></textarea>
-          <button id="speakDraft">语音输入</button>
-          <button id="copyDraft">复制指令</button>
+        <div class="toolbar" id="routeBar">
+          <span id="route"></span>
+          <button id="enableBridge" hidden>启用 Antigravity 输入</button>
         </div>
+        <div class="toolbar" id="draftBar" hidden>
+          <textarea
+            id="draft"
+            rows="2"
+            aria-label="消息草稿"
+            aria-describedby="route draftHint"
+            placeholder="输入消息或使用语音听写"
+          ></textarea>
+          <button id="speakDraft">语音输入</button>
+          <button id="sendDraft" class="primary" disabled>发送</button>
+        </div>
+        <small id="draftHint" hidden>Enter 发送 · Shift + Enter 换行 · 听写仅填入草稿</small>
+        <p id="delivery" role="status" hidden></p>
       </section>
       <div class="section" id="activityBar" hidden>
         <h3 id="activityCount">工作记录</h3>

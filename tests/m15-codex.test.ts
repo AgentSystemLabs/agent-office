@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { conversation, createSource } from '../src/server/discovery/codex.js';
+import { conversation, createSource, linkedThreads } from '../src/server/discovery/codex.js';
 
 const sqlite = { skip: Number(process.versions.node.split('.')[0]) < 22 };
 
@@ -239,6 +239,50 @@ test('Codex maps known tools in exec calls to fixed operation names', sqlite, as
 });
 
 const user = (message: string, at = Date.now()) => line('event_msg', { type: 'user_message', message }, at);
+const hash = (id: string) => createHash('sha256').update(id).digest('hex');
+
+test('Codex matches only full board hashes from the newest 512 unarchived desktop IDs, without reading logs', sqlite, async t => {
+  const { home, db } = await setup(t);
+  db.exec('ALTER TABLE threads DROP COLUMN rollout_path; BEGIN');
+  const insert = db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?)');
+  const ids = Array.from({ length: 513 }, () => randomUUID());
+  ids.forEach((id, i) => insert.run(id, 'Codex Desktop', 0, i + 1));
+  const archived = randomUUID(), other = randomUUID();
+  insert.run(archived, 'Codex Desktop', 1, 600);
+  insert.run(other, 'codex_cli_rs', 0, 601);
+  db.exec('COMMIT');
+  const wanted = new Set([hash(ids[0]), hash(ids[1]), hash(ids[512]), hash(archived), hash(other),
+    hash(ids[5]).slice(0, 24), ids[4]]);
+  assert.deepEqual(await linkedThreads(home, wanted), new Map([[hash(ids[1]), ids[1]], [hash(ids[512]), ids[512]]]));
+});
+
+test('Codex allows older linked history only for the exact desktop thread and rechecks it on every page', sqlite, async t => {
+  const { home, db, add, poll } = await setup(t);
+  const at = Date.now() - 600_000;
+  const parent = add(user('父会话', at) + event('task_complete', at));
+  const source = { subagent: { thread_spawn: { parent_thread_id: parent.id } } };
+  const body = user('仅此成员', at).repeat(41) + event('task_complete', at);
+  const { id } = add(body, { source });
+  const report = add(line('response_item', { type: 'message', role: 'assistant', phase: 'final_answer',
+    content: [{ type: 'output_text', text: '结果' }] }, at));
+  const rejected = [add(body, { id: parent.id }).id, add(body, { originator: 'codex_cli_rs' }).id,
+    add(body, {}, home).id, add(user('private', at) + event('task_complete', Date.now() + 60_000)).id];
+  db.prepare('UPDATE threads SET updated_at=?').run(Math.floor(at / 1000));
+  assert.deepEqual(await poll(), []);
+  assert.deepEqual(await conversation(home, id), { messages: [] });
+  for (const invalid of [hash(parent.id), hash(id).slice(0, 24), id, ''])
+    assert.deepEqual(await conversation(home, id, undefined, invalid), { messages: [] });
+  for (const thread of rejected)
+    assert.deepEqual(await conversation(home, thread, undefined, hash(thread)), { messages: [] });
+  assert.equal((await conversation(home, report.id, undefined, hash(report.id))).messages[0]?.text, '结果');
+  const first = await conversation(home, id, undefined, hash(id));
+  assert.equal(first.messages.length, 40);
+  assert(first.messages.every(m => m.text === '仅此成员'));
+  assert(first.before);
+  assert.equal((await conversation(home, id, first.before, hash(id))).messages.length, 1);
+  db.prepare('UPDATE threads SET archived=1 WHERE id=?').run(id);
+  assert.deepEqual(await conversation(home, id, first.before, hash(id)), { messages: [] });
+});
 
 test('Codex conversation shows human UI events and explicit public replies, never injected or private context', sqlite, async t => {
   const { home, add, poll } = await setup(t);
@@ -251,6 +295,8 @@ test('Codex conversation shows human UI events and explicit public replies, neve
     user('<user_shell_command>private</user_shell_command>') + user('<command-name>private</command-name>') +
     user('Message Type: NEW_TASK\nprivate') + user('<subagent_notification>private</subagent_notification>') +
     line('event_msg', { type: 'user_message', source: 'developer', message: 'private' }) +
+    line('event_msg', { type: 'user_message', visible: false, message: 'private' }) +
+    reply('private', { visible: false }) + reply('private', { synthetic: true }) +
     reply('private', { role: 'developer' }) + reply('private', { role: 'system' }) +
     reply('private', { role: 'user' }) + reply('private', { phase: null }) +
     reply('private', { channel: 'analysis' }) + reply('private', { recipient: 'functions.exec' }) +
@@ -259,6 +305,7 @@ test('Codex conversation shows human UI events and explicit public replies, neve
     user('password=private', now - 200) + reply('正在检查', { content: [
       { type: 'output_text', text: '正在检查' },
       { type: 'output_text', hidden: true, text: 'private hidden' },
+      { type: 'output_text', visible: false, text: 'private invisible' },
       { type: 'output_text', internal: true, text: 'private internal' },
       { type: 'output_text', channel: 'analysis', text: 'private analysis' },
       { type: 'output_text', recipient: 'functions.exec', text: 'private command' },
@@ -289,14 +336,77 @@ test('Codex conversation pages by byte offsets without losing multibyte records,
   let pages = 0;
   do {
     const page = await conversation(home, id, cursor);
-    assert(page.messages.length <= 40);
+    assert(page.messages.length > 0 && page.messages.length <= 40);
     assert(!page.before || (page.before > 0 && (!cursor || page.before < cursor)));
     collected.unshift(...page.messages.map(m => m.text));
     cursor = page.before;
     assert(++pages < 10);
   } while (cursor);
-  assert(pages > 2);
+  assert.equal(pages, 3);
   assert.deepEqual(collected, expected);
+});
+
+test('Codex skips tool-only windows on the first page and keeps equal messages across the cursor', sqlite, async t => {
+  const { home, add } = await setup(t);
+  const repeated = user('同一条 🌿');
+  const huge = line('response_item', { type: 'function_call_output', output: 'x'.repeat(2_500_000) });
+  const { id, file } = add(repeated.repeat(80) + huge + event('task_complete') + user('partial').trimEnd());
+  const newest = await conversation(home, id);
+  assert.equal(newest.messages.length, 40);
+  assert(newest.before);
+  appendFileSync(file, '\n' + user('newer'));
+  const earlier = await conversation(home, id, newest.before);
+  assert.equal(earlier.before, undefined);
+  assert.deepEqual(earlier.messages, newest.messages);
+  assert(earlier.messages.every(m => m.text === '同一条 🌿'));
+});
+
+test('Codex can recheck recent activity behind a large final tool result without accepting stale activity', sqlite, async t => {
+  const { home, add } = await setup(t);
+  const output = line('response_item', { type: 'function_call_output', output: 'x'.repeat(2_000_000) });
+  const body = user('继续 🌿');
+  const { id } = add(event('task_started') + body + output);
+  assert.deepEqual((await conversation(home, id)).messages.map(m => m.text), ['继续 🌿']);
+  const stale = add(event('task_started', Date.now() - 600_000) + body + output);
+  assert.deepEqual(await conversation(home, stale.id), { messages: [] });
+});
+
+test('Codex retries a message split in the middle of a UTF-8 character', sqlite, async t => {
+  const { home, add } = await setup(t);
+  const now = Date.now();
+  const message = user('跨页 🌿', now - 2);
+  const tool = (output: string) => line('response_item', { type: 'function_call_output', output }, now - 1);
+  const tail = event('task_complete', now);
+  const bytesAfter = Buffer.byteLength(message.slice(message.indexOf('🌿')) + tool('') + tail);
+  const { id } = add(user('前一条', now - 3) + message + tool('x'.repeat(1024 * 1024 + 2 - bytesAfter)) + tail);
+  const page = await conversation(home, id);
+  assert.deepEqual(page.messages.map(m => m.text), ['前一条', '跨页 🌿']);
+  assert.equal(page.before, undefined);
+});
+
+test('Codex keeps public text with large attachments but never returns the attachment or hidden text', sqlite, async t => {
+  const { home, add } = await setup(t);
+  const images = ['data:image/png;base64,' + 'x'.repeat(1_200_000)];
+  const { id } = add(user('前一条') +
+    line('event_msg', { type: 'user_message', message: '带图片 🌿', images }) +
+    line('event_msg', { type: 'user_message', message: 'private', images, hidden: true }) +
+    user('后一条') + event('task_complete'));
+  const page = await conversation(home, id);
+  assert.deepEqual(page.messages.map(m => m.text), ['前一条', '带图片 🌿', '后一条']);
+  assert.equal(page.before, undefined);
+  assert.equal(page.skipped, undefined);
+  assert.doesNotMatch(JSON.stringify(page), /images|base64|private|x{32}/);
+});
+
+test('Codex reports an oversized record without dropping either neighboring message', sqlite, async t => {
+  const { home, add } = await setup(t);
+  const now = Date.now();
+  const large = line('event_msg', { type: 'user_message', message: 'oversized', images: ['x'.repeat(8 * 1024 * 1024)] }, now - 2);
+  const { id } = add(user('前一条', now - 3) + large + user('后一条', now - 1) + event('task_complete', now));
+  const page = await conversation(home, id);
+  assert.deepEqual(page.messages.map(m => m.text), ['前一条', '后一条']);
+  assert.equal(page.skipped, true);
+  assert.equal(page.before, undefined);
 });
 
 test('Codex revalidates the selected thread, cursor and file before viewing any conversation', sqlite, async t => {

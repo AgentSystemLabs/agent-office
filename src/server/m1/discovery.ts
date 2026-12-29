@@ -2,17 +2,24 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Activity } from '../../shared/m1.js';
-import { createSource as codex, conversation as codexMessages } from '../discovery/codex.js';
+import { createSource as codex, conversation as codexMessages, linkedThreads } from '../discovery/codex.js';
+import { codexOnline } from '../discovery/native-codex.js';
 import { createSource as agy, conversation as agyMessages } from '../discovery/agy.js';
 import { createSource as teams } from '../discovery/teams.js';
+import { deliveryService } from './delivery.js';
 
-type Source = { name: string; read: () => Promise<Activity[]> };
+type Source = {
+  name: string;
+  read: () => Promise<Activity[]>;
+  links?: (keys: Set<string>) => Promise<Map<string, string>>;
+  online?: () => Promise<boolean>;
+};
 
 export function desktopSources(): Source[] {
   const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
   return [
-    { name: 'Codex', read: codex(home) },
-    { name: 'Swarm', read: teams(home) },
+    { name: 'Codex', read: codex(home), online: codexOnline },
+    { name: 'Swarm', read: teams(home), links: (keys) => linkedThreads(home, keys) },
     { name: 'Antigravity', read: agy(path.join(homedir(), '.gemini')) },
   ];
 }
@@ -24,7 +31,12 @@ function threadKey(row: Activity) {
 }
 
 // Correlate only explicit identities. Names, timestamps and directory alone are not enough.
-export function combine(events: Activity[], discovered: Activity[], readers = new Map<string, Activity>()) {
+export function combine(
+  events: Activity[],
+  discovered: Activity[],
+  readers = new Map<string, Activity>(),
+  members = new Map<string, Activity>(),
+) {
   const out = new Map<string, Activity>();
   const byThread = new Map<string, Activity>();
   for (const row of discovered) {
@@ -54,11 +66,15 @@ export function combine(events: Activity[], discovered: Activity[], readers = ne
     const { thread: _, seat: __, ...team } = row;
     const key = threadKey(row);
     const desktop = key && byThread.get(key);
+    if (key && counts.get(key) === 1) members.set(row.id, row);
     if (desktop && key && counts.get(key) === 1) {
       out.delete(desktop.id);
       aliases.set(desktop.id, team.id);
       const reader = readers.get(desktop.id);
-      if (reader) readers.set(team.id, reader);
+      if (reader) {
+        readers.set(team.id, reader);
+        readers.delete(desktop.id);
+      }
       team.detail = [team.detail, desktop.detail].filter(Boolean).join(' · ');
       const entries = [...(team.steps ?? []), ...(desktop.steps ?? [])].sort((a, b) => b.at - a.at);
       // Keep the assignment visible even after a sequence of tool calls.
@@ -78,6 +94,8 @@ export function combine(events: Activity[], discovered: Activity[], readers = ne
     const match = out.get(id);
     if (event.seat !== undefined) {
       out.delete(id);
+      readers.delete(id);
+      members.delete(id);
       out.set(event.id, event);
     } else if (!match) out.set(id, event);
     else if (!event.id.startsWith('sw_') && event.at > match.at) {
@@ -87,6 +105,13 @@ export function combine(events: Activity[], discovered: Activity[], readers = ne
   return [...out.values()].map((row) =>
     readers.has(row.id) && row.seat === undefined ? { ...row, readable: true } : row,
   );
+}
+
+export function directory(events: Activity[], rows: Activity[]) {
+  const readers = new Map<string, Activity>(),
+    members = new Map<string, Activity>();
+  const items = combine(events, rows, readers, members);
+  return { items, readers, members };
 }
 
 export function watchSources(sources: Source[]) {
@@ -99,8 +124,60 @@ export function watchSources(sources: Source[]) {
     started: 0,
   }));
   let closed = false;
-  const readers = new Map<string, Activity>();
+  const online = sources.find((s) => s.online)?.online;
+  const links = sources.find((s) => s.links)?.links;
+  let ready = false,
+    checking = false,
+    checked = 0;
+  let known = new Map<string, string>(),
+    linking = false,
+    linked = 0;
+  let readers = new Map<string, Activity>();
+  const delivery = deliveryService(
+    async () => {
+      const rows = await Promise.all(sources.map((source) => source.read().catch(() => [])));
+      return directory([], rows.flat());
+    },
+    undefined,
+    undefined,
+    () => ready,
+  );
+  function refreshCodex(active: ReturnType<typeof directory>, now: number) {
+    if (closed) return;
+    if (
+      online &&
+      !checking &&
+      now - checked > (ready ? 30000 : 10000) &&
+      active.items.some((row) => row.provider === 'codex')
+    ) {
+      checking = true;
+      void online()
+        .catch(() => false)
+        .then((ok) => {
+          ready = ok;
+          checking = false;
+          checked = Date.now();
+        });
+    }
+    if (!links || linking || now - linked < 5000) return;
+    const missing = new Set<string>();
+    for (const [id, member] of active.members) if (member.thread && !active.readers.has(id)) missing.add(member.thread);
+    if (!missing.size) {
+      known.clear();
+      return;
+    }
+    linking = true;
+    void links(missing)
+      .catch(() => new Map<string, string>())
+      .then((map) => {
+        if (!closed) known = map;
+        linked = Date.now();
+        linking = false;
+      });
+  }
   return {
+    enable: delivery.enable,
+    submit: delivery.submit,
     codexLink(id: string) {
       const row = readers.get(id);
       if (
@@ -115,9 +192,15 @@ export function watchSources(sources: Source[]) {
     async conversation(id: string, before?: number) {
       const row = readers.get(id);
       if (!row?.thread || closed) throw Error('该会话暂无可读取的对话。');
+      if (before === undefined) delivery.probe(row);
       const page =
         row.provider === 'codex'
-          ? await codexMessages(process.env.CODEX_HOME || path.join(homedir(), '.codex'), row.thread, before)
+          ? await codexMessages(
+              process.env.CODEX_HOME || path.join(homedir(), '.codex'),
+              row.thread,
+              before,
+              row.source === 'swarm' ? createHash('sha256').update(row.thread).digest('hex') : undefined,
+            )
           : await agyMessages(path.join(homedir(), '.gemini'), row.thread, before);
       if (readers.get(id)?.thread !== row.thread) throw Error('会话关联已经变更。');
       return page;
@@ -147,19 +230,36 @@ export function watchSources(sources: Source[]) {
       const now = Date.now();
       const expired = (s: (typeof states)[number]) => s.pending && now - s.started > 15000;
       const available = states.filter((s) => !expired(s) && now - s.last < 30000);
-      readers.clear();
+      const active = directory(
+        events,
+        available.flatMap((s) => s.rows),
+      );
+      refreshCodex(active, now);
+      // An index-only match grants history for a current board member, never a new input route.
+      readers = new Map(active.readers);
+      const items = delivery.describe(active).map((row) => {
+        const member = active.members.get(row.id);
+        const thread = member?.thread && known.get(member.thread);
+        if (
+          !member ||
+          !thread ||
+          readers.has(row.id) ||
+          row.seat !== undefined ||
+          threadKey({ ...member, thread }) !== threadKey(member)
+        )
+          return row;
+        readers.set(row.id, { ...member, thread });
+        return { ...row, readable: true };
+      });
       return {
-        items: combine(
-          events,
-          available.flatMap((s) => s.rows),
-          readers,
-        ),
+        items,
         errors: states.filter((s) => s.error || expired(s)).map((s) => s.name),
         scanning: states.some((s) => !s.last && !expired(s)),
       };
     },
     close() {
       closed = true;
+      delivery.close();
       readers.clear();
       for (const s of states) s.rows = [];
     },

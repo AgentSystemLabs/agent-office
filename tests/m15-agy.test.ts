@@ -257,10 +257,34 @@ test('Antigravity pages by bytes without gaps through multibyte and oversized no
   while (page.before) {
     const offset = page.before;
     page = await conversation(home, thread, offset);
+    assert(page.messages.length > 0);
     assert((page.before ?? 0) < offset);
     all.unshift(...page.messages.map(m => m.text));
   }
   assert.deepEqual(all, texts);
+});
+
+test('Antigravity skips multiple tool-only windows and shows no planner text or incomplete line', async t => {
+  const { home, transcript, index } = setup(t);
+  const thread = randomUUID();
+  writeFileSync(index, summary(thread, pathToFileURL(home).href));
+  const huge = input('x'.repeat(2_500_000), { type: 'GENERIC' });
+  const planner = input('private', { type: 'PLANNER_RESPONSE', source: 'MODEL', is_complete_response: true });
+  transcript(thread, input('之前 🌿') + huge + planner + event() + input('partial').trimEnd());
+  const page = await conversation(home, thread);
+  assert.equal(page.before, undefined);
+  assert.deepEqual(page.messages.map(m => m.text), ['之前 🌿']);
+});
+
+test('Antigravity verifies even a large final tool record and rejects stale activity', async t => {
+  const { home, transcript, index } = setup(t);
+  const thread = randomUUID();
+  writeFileSync(index, summary(thread, pathToFileURL(home).href));
+  const huge = 'x'.repeat(2_000_000);
+  const file = transcript(thread, input('之前 🌿') + input(huge, { type: 'GENERIC' }));
+  assert.deepEqual((await conversation(home, thread)).messages.map(m => m.text), ['之前 🌿']);
+  appendFileSync(file, input(huge, { type: 'GENERIC', created_at: new Date(Date.now() - 600_000).toISOString() }));
+  assert.deepEqual(await conversation(home, thread), { messages: [] });
 });
 
 test('Antigravity conversation rechecks discovery, local files and cursors', async t => {

@@ -1,14 +1,15 @@
 #chat {
-  max-height: min(48dvh, 560px);
+  flex: 1;
+  min-height: 6rem;
   overflow: auto;
-  padding: 12px 18px;
+  padding: 6px 14px;
   border-radius: 10px;
   background: #071424;
   overflow-wrap: anywhere;
 }
 #chat article {
-  margin: 12px 0;
-  padding: 12px 18px;
+  margin: 8px 0;
+  padding: 8px 14px;
   border-left: 2px solid #7fe6cb;
 }
 #chat article.user {
@@ -28,8 +29,8 @@
 #chat article p {
   white-space: pre-wrap;
   font-size: 15px;
-  line-height: 1.65;
-  margin-top: 8px;
+  line-height: 1.55;
+  margin-top: 4px;
 }
 #threadPanel [aria-pressed='true'] {
   color: #8ff3d4;
@@ -38,9 +39,37 @@
 #original {
   margin-left: auto;
 }
+#routeBar,
+#delivery {
+  font-size: 13px;
+  color: #93beff;
+  overflow-wrap: anywhere;
+}
+#routeBar {
+  margin: 12px 0 6px;
+}
+#routeBar:has(+ [hidden]) {
+  color: var(--muted);
+}
+#delivery {
+  margin-top: 6px;
+  color: #8ff3d4;
+}
+#delivery[data-warning='true'] {
+  color: #ffc295;
+}
+#draftBar {
+  margin: 6px 0;
+}
+#sendDraft {
+  padding-inline: 21px;
+}
+#speakDraft[aria-pressed='true'] {
+  background: #163d42;
+}
 #draft {
   flex: 1;
-  min-width: 120px;
+  min-width: min(220px, 100%);
   resize: vertical;
   background: #081627;
   border: 1px solid var(--line);
@@ -49,12 +78,36 @@
   font: inherit;
   padding: 10px 14px;
 }
-#desk.chatMode :is(#activityBar, #timeline) {
-  display: none;
+#desk.chatMode[open] {
+  display: flex;
+  flex-direction: column;
+  height: 92dvh;
+  padding-block: 14px;
 }
-#desk.chatMode #detail {
-  max-height: 42px;
-  overflow: auto;
+#desk.chatMode .top > div {
+  min-width: 0;
+}
+#desk.chatMode #title {
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#desk.chatMode #threadPanel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+#desk.chatMode #threadPanel > .toolbar:first-child {
+  margin: 8px 0;
+}
+#desk.chatMode #draft {
+  max-height: 24dvh;
+  padding-block: 7px;
+}
+#desk.chatMode :is(#activityBar, #timeline, #detail, .end) {
+  display: none;
 }
 #desk .top {
   position: sticky;

@@ -4,10 +4,12 @@ import { open, realpath, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { Activity, Conversation, WorkStep } from '../../shared/m1.js';
 import { safeDetail, safeMessage, safeProse } from '../m1/detail.js';
+import { conversationPage } from './conversation.js';
 
 const recent = 300_000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const key = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 24);
+const threadHash = (id: string) => createHash('sha256').update(id).digest('hex');
+const key = (id: string) => threadHash(id).slice(0, 24);
 
 function localPath(value: unknown) {
   if (typeof value !== 'string' || /[\x00-\x1f]/.test(value)) return '';
@@ -20,20 +22,33 @@ function localPath(value: unknown) {
 
 // Windows can leave mtime unchanged while a rollout is open. The thread index
 // includes resumed sessions even when their original date folder is years old.
-async function candidates(home: string) {
+async function candidates(home: string, scope: 'recent' | 'ids' | 'linked' = 'recent') {
   const file = path.join(home, 'state_5.sqlite');
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    const desktop = " FROM threads WHERE archived=0 AND originator='Codex Desktop' " +
+      'AND updated_at>=? ORDER BY updated_at DESC LIMIT ?';
+    if (scope === 'ids') return db.prepare('SELECT id' + desktop).all(1, 512);
     const cwd = db.prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='cwd'").get() ? 'cwd' : 'NULL';
-    return db.prepare(
-      "SELECT id, rollout_path, " + cwd + " AS cwd FROM threads WHERE archived=0 AND originator='Codex Desktop' " +
-      'AND updated_at>=? ORDER BY updated_at DESC LIMIT 128',
-    ).all(Math.floor((Date.now() - recent) / 1000));
+    return db.prepare('SELECT id, rollout_path, ' + cwd + ' AS cwd' + desktop)
+      .all(scope === 'linked' ? 1 : Math.floor((Date.now() - recent) / 1000), scope === 'linked' ? 512 : 128);
   } finally {
     db.close();
   }
+}
+
+// Match active board members against index IDs only. Do not open rollouts during this lookup.
+export async function linkedThreads(home: string, hashes: ReadonlySet<string>): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (!hashes.size) return result;
+  for (const { id } of await candidates(home, 'ids')) {
+    if (typeof id !== 'string' || !uuid.test(id)) continue;
+    const hash = threadHash(id);
+    if (hashes.has(hash)) result.set(hash, id);
+  }
+  return result;
 }
 
 function tool(name: unknown) {
@@ -95,8 +110,12 @@ function result(payload: Record<string, unknown>) {
   if (typeof success === 'boolean') return success ? '执行成功' : '执行失败';
 }
 
+function hidden(p: Record<string, unknown>) {
+  return p.hidden || p.internal || p.synthetic || p.visible === false;
+}
+
 function visibleToUser(p: Record<string, unknown>) {
-  return !p.hidden && !p.internal && (p.role == null || p.role === 'assistant') &&
+  return !hidden(p) && (p.role == null || p.role === 'assistant') &&
     (p.phase == null || p.phase === 'commentary' || p.phase === 'final_answer') &&
     (p.channel == null || p.channel === 'commentary' || p.channel === 'final') &&
     (p.recipient == null || p.recipient === 'all');
@@ -108,7 +127,7 @@ function publicReply(p: Record<string, unknown>) {
     .map(part => part.text).join('\n');
 }
 
-function workSteps(lines: string[]) {
+function workSteps(lines: string[], linked: boolean) {
   const steps: WorkStep[] = [];
   let report: { at: number; live: boolean; status: string; label: string } | undefined;
   const now = Date.now();
@@ -122,12 +141,12 @@ function workSteps(lines: string[]) {
     if (!p) continue;
     if (row.type === 'event_msg' && (p.type === 'task_started' || (steps.length && (p.type === 'task_complete' || p.type === 'turn_aborted')))) break;
     const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
-    if (!Number.isFinite(at) || at > now || now - at > recent) continue;
+    if (!Number.isFinite(at) || at > now || (!linked && now - at > recent)) continue;
     const add = (kind: WorkStep['kind'], value: unknown) => {
       const text = safeDetail(value);
       if (text && steps.length < 12) steps.push({ at, kind, text });
     };
-    if (row.type === 'response_item' && p.type === 'message') {
+    if (row.type === 'response_item' && p.type === 'message' && !hidden(row)) {
       const text = safeProse(publicReply(p));
       if (text) {
         const live = p.phase === 'commentary';
@@ -210,7 +229,8 @@ async function withRollout<T>(home: string, file: string, id: string, visit: (fd
   }
 }
 
-async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached?: Cached): Promise<Cached | undefined> {
+async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached?: Cached,
+    tailSize = 512 * 1024, linked = false): Promise<Cached | undefined> {
   const same = cached && cached.stat.dev === stat.dev && cached.stat.ino === stat.ino;
   if (same && cached.stat.size === stat.size && cached.stat.mtimeMs === stat.mtimeMs) return cached;
   const previous = same && cached.stat.size < stat.size ? cached.item : undefined;
@@ -224,12 +244,12 @@ async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached
   const child = typeof parent === 'string' && uuid.test(parent) && parent !== id;
   const root = 'codex-' + key(child ? parent : id);
   const publicId = child ? root + '-' + key(id) : root;
-  const start = Math.max(0, stat.size - 512 * 1024);
+  const start = Math.max(0, stat.size - tailSize);
   const tail = bytesRead === stat.size ? head : Buffer.alloc(stat.size - start);
   const size = tail === head ? bytesRead : (await fd.read(tail, 0, tail.length, start)).bytesRead;
   // Ignore partial records. Only public excerpts and fixed labels enter the snapshot.
   const lines = tail.toString('utf8', 0, size).split('\n').slice(start ? 1 : 0, -1).reverse();
-  const { steps, report } = workSteps(lines);
+  const { steps, report } = workSteps(lines, linked);
   const signal = latest(lines);
   // A delayed public update must never reactivate a completed or interrupted turn.
   const event = report && (!signal || (signal.live && report.at > signal.at)) ? report : signal;
@@ -287,9 +307,9 @@ function message(line: string): Message | undefined {
   try { row = JSON.parse(line); } catch { return; }
   const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
   const p = row?.payload;
-  if (!p || p.hidden || p.internal || !Number.isFinite(at) || at <= 0 || at > Date.now()) return;
+  if (!p || hidden(row) || hidden(p) || !Number.isFinite(at) || at <= 0 || at > Date.now()) return;
   const user = row.type === 'event_msg' && p.type === 'user_message' &&
-    !p.synthetic && !p.recipient && (p.channel == null || p.channel === 'user') &&
+    !p.recipient && (p.channel == null || p.channel === 'user') &&
     (p.role == null || p.role === 'user') && (p.source == null || p.source === 'user');
   const body = user ? p.message : row.type === 'response_item' ? publicReply(p) : undefined;
   if (typeof body !== 'string' || injected.test(body) || wrapper.test(body)) return;
@@ -297,48 +317,24 @@ function message(line: string): Message | undefined {
   if (text) return { at, role: user ? 'user' : 'assistant', text };
 }
 
-async function page(fd: FileHandle, end: number): Promise<Conversation> {
-  const start = Math.max(0, end - 1024 * 1024);
-  const bytes = Buffer.alloc(end - start);
-  if ((await fd.read(bytes, 0, bytes.length, start)).bytesRead !== bytes.length) return { messages: [] };
-  const messages: Message[] = [];
-  let before = start, length = 0;
-  for (let stop = bytes.lastIndexOf(10); stop >= 0;) {
-    const begin = stop ? bytes.lastIndexOf(10, stop - 1) + 1 : 0;
-    if (!begin && start) {
-      // Retry the split line on the preceding page. For an oversized record
-      // still make forward progress past the fragment, without parsing it.
-      if (stop + 1 < bytes.length) before = start + stop + 1;
-      break;
-    }
-    const item = message(bytes.toString('utf8', begin, stop));
-    if (item) {
-      messages.push(item);
-      length += item.text.length;
-    }
-    if (messages.length === 40 || length >= 64 * 1024) {
-      before = start + begin;
-      break;
-    }
-    stop = begin - 1;
-  }
-  messages.reverse().sort((a, b) => a.at - b.at);
-  return before ? { messages, before } : { messages };
-}
-
-export async function conversation(home: string, thread: string, before?: number): Promise<Conversation> {
+export async function conversation(home: string, thread: string, before?: number, linkedHash?: string): Promise<Conversation> {
   if (typeof thread !== 'string' || !uuid.test(thread) ||
       (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))) return { messages: [] };
-  const row = (await candidates(home)).find(candidate => candidate.id === thread);
+  const linked = linkedHash !== undefined;
+  if (linked && linkedHash !== threadHash(thread)) return { messages: [] };
+  const row = (await candidates(home, linked ? 'linked' : 'recent')).find(candidate => candidate.id === thread);
   const file = localPath(row?.rollout_path);
   if (!file) return { messages: [] };
   // Recheck discovery eligibility and read from that same open handle. Never
   // trust a browser-supplied path, an old thread index entry or a stale cursor.
   const result = await withRollout(home, file, thread, async (fd, stat) => {
     if (before !== undefined && before > stat.size) return;
-    const current = await read(fd, stat, thread, localPath(row?.cwd));
-    if (!current || current.item.at > Date.now() || Date.now() - current.item.at > recent) return;
-    return page(fd, before ?? stat.size);
+    // A large final tool result can hide the last activity signal from the polling window.
+    const cwd = localPath(row?.cwd);
+    const check = (size?: number) => read(fd, stat, thread, cwd, undefined, size, linked);
+    const current = await check() ?? await check(4 * 1024 * 1024);
+    if (!current || current.item.at <= 0 || current.item.at > Date.now() || (!linked && Date.now() - current.item.at > recent)) return;
+    return conversationPage(fd, before ?? stat.size, message);
   }).catch(() => undefined);
   return result ?? { messages: [] };
 }

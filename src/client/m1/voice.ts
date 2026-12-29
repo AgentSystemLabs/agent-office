@@ -23,19 +23,22 @@ export function voiceInput(notice: (msg: string) => void, paste: (text: string) 
       permitted = true;
       let done = false;
       button.textContent = '停止听写';
+      button.setAttribute('aria-pressed', 'true');
       const listening = listen(
         {
           interim() {},
           said(text) {
-            const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
-            if (!clean) return;
-            if (id === 'speakDraft') draft.value += clean;
-            else paste(clean);
+            if (id === 'speakTerm') paste(text);
+            else {
+              draft.setRangeText(text, draft.selectionStart, draft.selectionEnd, 'end');
+              draft.dispatchEvent(new Event('input'));
+            }
           },
           end(problem) {
             done = true;
             current = undefined;
             button.textContent = '语音输入';
+            button.setAttribute('aria-pressed', 'false');
             if (problem) notice('语音识别中断，请检查麦克风和浏览器权限。');
           },
         },

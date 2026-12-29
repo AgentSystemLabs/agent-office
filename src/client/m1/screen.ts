@@ -23,7 +23,9 @@ export function renderFrame(desk: Desk, frame: Picture, last?: ScreenState): Scr
 export function describe(desk: Desk, index: number, seat?: Seat, event?: Activity, hasImage = false) {
   desk.occupied = !!event || seat?.state === 'running' || seat?.state === 'starting';
   desk.name = seat ? names[seat.provider] : event?.name || '空闲工位';
-  desk.subtitle = seat ? '本机终端' : event ? names[event.provider] + ' · 只读' : '可启动会话';
+  const mode = event?.delivery?.mode;
+  const access = mode ? { steer: '可插话', queue: '可排队', hook: '下次调用', relay: '负责人转达' }[mode] : '只读';
+  desk.subtitle = seat ? '本机终端' : event ? names[event.provider] + ' · ' + access : '可启动会话';
   desk.status = seat && seat.state !== 'running' ? seat.message : event?.status || seat?.message || '等待会话';
   desk.busy =
     !!event &&

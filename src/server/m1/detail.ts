@@ -1,7 +1,7 @@
 // Full text belongs only in the explicitly opened conversation, never a shared activity snapshot.
 export function safeMessage(input: unknown): string {
   if (typeof input !== 'string') return '';
-  const text = input.slice(0, 16000);
+  const text = input.slice(0, 65536);
   if (/-----BEGIN|<\|(?:im_|endof)|<think(?:ing)?>|<environment_context>|<INSTRUCTIONS>|<system-reminder>/i.test(text))
     return '';
   const body = text
@@ -39,7 +39,7 @@ export function safeProse(input: unknown) {
 // Never pass raw tool I/O, private reasoning or arbitrary transcript records here.
 export function safeDetail(input: unknown): string {
   if (typeof input !== 'string') return '';
-  const text = input.slice(0, 16000);
+  const text = input.slice(0, 65536);
   if (
     /(?:-----BEGIN|Authorization\b|(?:api[_ -]?key|password|passwd|secret|token|cookie|凭据|口令|密码|令牌|密钥|access[_ -]?key)\s*["']?\s*[:=：]|Bearer\s+|[a-z]+:\/\/[^\s/]+@|(?:sk-|gh[pousr]_|github_pat_|swi_|xox[baprs]-|AIza)[\w-]{5,}|<\|(?:im_|endof)|<think(?:ing)?>)/i.test(
       text,

@@ -170,10 +170,24 @@ export async function serveOffice(opt: {
     ws.on('message', async (data) => {
       try {
         const m: Request = JSON.parse(data.toString());
+        if (m.type === 'intervene') {
+          await desktops.submit(m, respond, () => ws.readyState === WebSocket.OPEN);
+          return;
+        }
+        if (m.type === 'enable-bridge') {
+          try {
+            desktops.enable();
+            respond(activity());
+            notice('已配置反重力输入，等待桌面端加载钩子。');
+          } catch {
+            notice('无法启用，请检查反重力的 hooks.json 及同名文件。');
+          }
+          return;
+        }
         if (m.type === 'open-original' && typeof m.id === 'string') {
           const link = desktops.codexLink(m.id);
           if (!link || !openBrowser(link)) throw Error('未找到可打开的 Codex 原会话。');
-          notice('已请求打开 Codex，请核对原会话后再粘贴。');
+          notice('已请求打开对应的 Codex 原会话。');
           return;
         }
         if (
