@@ -1,0 +1,38 @@
+#handoff:not(:empty) {
+  margin-top: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#handoff summary,
+.handoff-pick {
+  cursor: pointer;
+  color: #8ff3d4;
+}
+.handoff-pick {
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+#handoff .toolbar {
+  margin: 6px 0;
+}
+#handoff select {
+  max-width: 100%;
+}
+#handoff textarea {
+  display: block;
+  margin-block: 4px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #081627;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+#handoff output {
+  display: block;
+  color: #93beff;
+}

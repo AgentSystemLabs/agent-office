@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { WebSocketServer } from 'ws';
-import { activeTurn, codexOnline, deliverCodex } from '../src/server/discovery/native-codex.js';
+import { activeTurn, codexOnline, deliverCodex, inspectCodex, wakeCodex } from '../src/server/discovery/native-codex.js';
 
 const target = '12345678-1234-7123-8123-abcdef123456';
 const other = '12345678-1234-7123-8123-abcdef123457';
@@ -58,7 +58,7 @@ test('native queue passes one exact UUID and a literal argument to the existing 
   assert.equal(unexpected.mock.callCount(), 0);
 });
 
-test('native steering checks the loaded thread and exact active turn without requesting conversation items', async t => {
+async function proxy(t: TestContext) {
   const file = isolate(t);
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await once(server, 'listening');
@@ -71,7 +71,15 @@ test('native steering checks the loaded thread and exact active turn without req
     const socket = connect(port, '127.0.0.1');
     return Object.assign(socket, { stdin: socket, stdout: socket, kill: () => socket.destroy() });
   });
+  t.after(() => {
+    assert.equal(queue.mock.callCount(), 0);
+    for (const entry of launched) assert.deepEqual(entry, [file, ['app-server', 'proxy'], undefined]);
+  });
+  return server;
+}
 
+test('native steering checks the loaded thread and exact active turn without requesting conversation items', async t => {
+  const server = await proxy(t);
   let mode = 'probe';
   const steers: { threadId: string }[] = [];
   server.on('connection', (ws, req) => {
@@ -99,8 +107,9 @@ test('native steering checks the loaded thread and exact active turn without req
           return reply({ thread: {
             id: mode === 'wrong' ? other : idForConnection,
             status: { type: mode === 'idle' ? 'idle' : 'active' },
-            canAcceptDirectInput: mode === 'blocked' ? false : undefined,
-            parentThreadId: mode === 'child' ? other : null,
+            canAcceptDirectInput: mode === 'blocked' ? false : mode === 'writable-child' ? true : undefined,
+            parentThreadId: mode.endsWith('child') ? other : null,
+            source: mode === 'subagent' ? { subAgent: { threadSpawn: {} } } : 'vscode',
           } });
         case 'thread/turns/list':
           assert.deepEqual(params, { threadId: idForConnection, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' });
@@ -133,7 +142,7 @@ test('native steering checks the loaded thread and exact active turn without req
     threadId: target, expectedTurnId: expected, input: [{ type: 'text', text }],
   });
   assert.equal(await deliverCodex(target, text, 'previous'), 'failed');
-  for (mode of ['offline', 'unloaded', 'wrong', 'idle', 'blocked', 'child', 'done'])
+  for (mode of ['offline', 'unloaded', 'wrong', 'idle', 'blocked', 'child', 'subagent', 'done'])
     assert.equal(await deliverCodex(target, text, expected), 'failed', mode);
   assert.equal(steers.length, 2);
   mode = 'rejected';
@@ -141,6 +150,72 @@ test('native steering checks the loaded thread and exact active turn without req
   for (mode of ['lost', 'ambiguous', 'internal'])
     assert.equal(await deliverCodex(target, text, expected), 'unknown', mode);
   assert.equal(steers.length, 6);
-  assert.equal(queue.mock.callCount(), 0);
-  for (const entry of launched) assert.deepEqual(entry, [file, ['app-server', 'proxy'], undefined]);
+  mode = 'writable-child';
+  assert.deepEqual(await inspectCodex(target), { state: 'active', direct: true, turn: expected });
+  assert.equal(await deliverCodex(target, text, expected), 'accepted');
+  assert.equal(steers.length, 7);
+});
+
+test('wake rechecks an explicitly writable idle thread and never resumes, steers or retries it', async t => {
+  const server = await proxy(t);
+  let mode = 'idle';
+  let starts = 0;
+  let connections = 0;
+  server.on('connection', ws => {
+    connections++;
+    ws.on('message', raw => {
+      const { method, id, params } = JSON.parse(raw.toString());
+      const reply = (result: object) => ws.send(JSON.stringify({ id, result }));
+      switch (method) {
+        case 'initialize':
+          assert.equal(params.capabilities.experimentalApi, true);
+          return reply({ userAgent: 'synthetic' });
+        case 'initialized': return;
+        case 'thread/loaded/list':
+          if (mode === 'offline') return ws.terminate();
+          return reply({ data: mode === 'unloaded' ? [other] : [target], nextCursor: null });
+        case 'thread/read':
+          assert.notEqual(mode, 'unloaded');
+          assert.deepEqual(params, { threadId: target, includeTurns: false });
+          return reply({ thread: {
+            id: mode === 'wrong' ? other : target,
+            ephemeral: mode === 'ephemeral',
+            status: { type: ['active', 'notLoaded', 'systemError'].includes(mode) ? mode : 'idle' },
+            canAcceptDirectInput: mode.startsWith('absent') ? undefined : mode === 'unknown' ? null : mode !== 'denied',
+            parentThreadId: mode.endsWith('child') ? other : null,
+          } });
+        case 'turn/start':
+          starts++;
+          assert.deepEqual(params, { threadId: target, input: [{ type: 'text', text }] });
+          if (mode === 'lost') return ws.terminate();
+          if (mode === 'rejected') return ws.send(JSON.stringify({ id, error: { code: -32600 } }));
+          if (mode === 'internal') return ws.send(JSON.stringify({ id, error: { code: -32603 } }));
+          return reply({ turn: { id: mode === 'malformed' ? '' : 'turn-1', status: 'inProgress' } });
+        default: assert.fail('unexpected method ' + method);
+      }
+    });
+  });
+  assert.equal(await wakeCodex('invalid', text), 'failed');
+  for (const invalid of [' ', 'bad\0input', 'bad\x1binput', 'a'.repeat(4257)])
+    assert.equal(await wakeCodex(target, invalid), 'failed');
+  assert.equal(connections, 0);
+  assert.deepEqual(await inspectCodex(target), { state: 'idle', direct: true });
+  mode = 'active';
+  assert.equal(await wakeCodex(target, text), 'failed');
+  for (mode of ['unloaded', 'notLoaded', 'offline', 'wrong', 'ephemeral', 'denied', 'absent', 'absent-child', 'unknown', 'systemError']) {
+    const state = mode === 'notLoaded' ? 'unloaded' : ['unloaded', 'offline'].includes(mode) ? mode : 'restricted';
+    assert.deepEqual(await inspectCodex(target), { state }, mode);
+    assert.equal(await wakeCodex(target, text), 'failed', mode);
+  }
+  mode = 'idle';
+  assert.equal(await deliverCodex(target, text, 'stale-turn'), 'failed');
+  assert.equal(starts, 0);
+  assert.equal(await wakeCodex(target, text), 'accepted');
+  mode = 'child';
+  assert.equal(await wakeCodex(target, text), 'accepted');
+  mode = 'rejected';
+  assert.equal(await wakeCodex(target, text), 'failed');
+  for (mode of ['lost', 'malformed', 'internal'])
+    assert.equal(await wakeCodex(target, text), 'unknown', mode);
+  assert.equal(starts, 6);
 });

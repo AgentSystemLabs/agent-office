@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { threadViewer } from '../src/client/m1/thread.js';
 import { voiceInput } from '../src/client/m1/voice.js';
-import type { Activity, Request, Update } from '../src/shared/m1.js';
+import type { Activity, Conversation, Request, Update } from '../src/shared/m1.js';
 
 const row: Activity = {
   id: 'desk',
@@ -25,7 +25,7 @@ function stub(t: TestContext, key: string, value: unknown) {
 }
 
 function setup(t: TestContext) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
   const fields = new Map();
   function el(id: string) {
     if (!fields.has(id))
@@ -34,6 +34,7 @@ function setup(t: TestContext) {
         classList: { toggle() {} },
         children: [] as unknown[],
         replaceChildren(...children: unknown[]) { this.children = children; },
+        prepend(child: unknown) { this.children.unshift(child); },
         setAttribute() {},
         setRangeText(text: string) { this.value += text; },
         dispatchEvent() { el(id).oninput(); },
@@ -70,8 +71,13 @@ function setup(t: TestContext) {
       message: state,
     });
   }
+  function page(messages: Conversation['messages'], before?: number) {
+    const req = sent.at(-1)!;
+    assert.equal(req.type, 'conversation');
+    viewer.receive({ type: 'conversation', id: req.id!, request: req.request!, page: { messages, before } });
+  }
   viewer.open(row);
-  return { viewer, sent, el, draft, type, enter, reply };
+  return { viewer, sent, el, draft, type, enter, reply, page };
 }
 
 test('M1.6 sends exact multiline text once, guarding IME, repeats, length and delayed receipts', (t) => {
@@ -295,4 +301,148 @@ test('M1.6 dictation edits only this draft and aborts on send, leave, route chan
     assert.equal(draft.value, '');
   }
   assert.equal(sent.length, 1);
+});
+
+test('M1.7 wake reads only the original thread until a fresh public reply, ignoring receipts and user echoes', (t) => {
+  const { viewer, sent, el, type, enter, reply, page } = setup(t);
+  viewer.open({ ...row, readable: true, delivery: { key: 'idle', mode: 'wake' } });
+  assert.match(el('route').textContent, /直接.*新一轮/);
+  const previous = { role: 'assistant' as const, text: '上一轮', at: Date.now() - 1 };
+  page([previous]);
+  type('继续');
+  enter();
+  assert.equal(sent[1].target, 'idle');
+  reply(sent[1], 'accepted');
+  assert.match(el('delivery').textContent, /accepted.*等待/);
+  assert.equal(el('messages').children.length, 1);
+  const article = el('messages').children[0];
+  page([previous]);
+  t.mock.timers.tick(3000);
+  viewer.receive({
+    type: 'conversation', id: row.id, request: sent.at(-1)!.request!, page: { messages: [] }, error: '暂时无法读取',
+  });
+  assert.match(el('delivery').textContent, /暂时无法读取/);
+  assert.equal(el('messages').children[0], article);
+  t.mock.timers.tick(3000);
+  page([previous, { role: 'user', text: '继续', at: Date.now() + 1 }]);
+  assert.match(el('delivery').textContent, /等待/);
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 6);
+  page([{ role: 'assistant', text: '完成', at: Date.now() }]);
+  assert.match(el('delivery').textContent, /accepted.*新的公开回复/);
+  t.mock.timers.tick(120_000);
+  assert.equal(sent.length, 6);
+  assert.ok(sent.every((m, i) => m.type === (i === 1 ? 'intervene' : 'conversation')));
+  assert.ok(sent.every((m) => m.id === row.id));
+});
+
+test('M1.7 only the original direct Codex queue starts polling on a queued receipt', (t) => {
+  const { viewer, sent, el, type, enter, reply, page } = setup(t);
+  const desk = { ...row, readable: true };
+  viewer.open({ ...desk, delivery: { key: 'queue', stable: 'thread', mode: 'queue' } });
+  page([]);
+  type('开始');
+  enter();
+  viewer.sync({ ...desk, delivery: { key: 'now-active', stable: 'thread', mode: 'steer' } });
+  reply(sent[1], 'queued');
+  assert.match(el('delivery').textContent, /queued.*等待/);
+  page([]);
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 4);
+  page([{ role: 'assistant', text: '回复', at: Date.now() }]);
+  assert.match(el('delivery').textContent, /queued.*新的公开回复/);
+  viewer.open({ ...desk, id: 'member', delivery: { key: 'owner', mode: 'relay' } });
+  page([]);
+  type('请转达');
+  enter();
+  reply(sent[5], 'queued');
+  t.mock.timers.tick(120_000);
+  assert.equal(el('delivery').textContent, 'queued');
+  assert.equal(sent.length, 6);
+});
+
+test('M1.7 fetching a reply gives pagination priority and pauses away from the latest messages', (t) => {
+  const { viewer, sent, el, type, enter, reply, page } = setup(t);
+  const desk: Activity = { ...row, readable: true, delivery: { key: 'turn', mode: 'steer' } };
+  viewer.open(desk);
+  page([{ role: 'user', text: '最近', at: 3 }], 100);
+  type('追问');
+  enter();
+  reply(sent[1], 'accepted');
+  Object.assign(el('chat'), { scrollHeight: 600, clientHeight: 200, scrollTop: 0 });
+  el('earlier').onclick();
+  page([{ role: 'user', text: '追问', at: 4 }], 120);
+  assert.equal(sent.at(-1)!.before, 100);
+  page([{ role: 'assistant', text: '很早', at: 1 }]);
+  viewer.sync({ ...desk, at: 2 });
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 4);
+  assert.equal(el('messages').children[0].children[1].textContent, '很早');
+  el('chat').scrollTop = 400;
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 5);
+  page([{ role: 'user', text: '最近', at: 3 }], 100);
+  el('workTab').onclick();
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 5);
+  el('messagesTab').onclick();
+  assert.equal(sent.length, 6);
+  viewer.close();
+  t.mock.timers.tick(120_000);
+  assert.equal(sent.length, 6);
+});
+
+test('M1.7 Antigravity starts reading on pickup, times out without resending and isolates Sidecar targets', (t) => {
+  const { viewer, sent, el, type, enter, reply, page } = setup(t);
+  const desk: Activity = { ...row, provider: 'agy', readable: true, delivery: { key: 'later', mode: 'hook' } };
+  viewer.open(desk);
+  page([]);
+  assert.match(el('messages').children[0].textContent, /可核实的公开消息/);
+  assert.match(el('route').textContent, /等待.*附加公开回信/);
+  type('第一条');
+  enter();
+  reply(sent[1], 'queued');
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 2);
+  reply(sent[1], 'picked');
+  page([{ role: 'assistant', text: '取件前', at: Date.now() - 1 }]);
+  t.mock.timers.tick(120_000);
+  assert.match(el('delivery').textContent, /picked.*自动刷新已结束/);
+  assert.equal(sent.length, 3);
+  viewer.sync({ ...desk, delivery: { key: 'direct', mode: 'sidecar' } });
+  page([]);
+  assert.match(el('route').textContent, /Sidecar.*直接.*附加公开回信/);
+  type('第二条');
+  enter();
+  assert.equal(sent[4].text, '第二条');
+  assert.equal(sent[4].target, 'direct');
+  reply(sent[4], 'accepted');
+  page([]);
+  viewer.disconnected();
+  t.mock.timers.tick(3000);
+  assert.equal(sent.length, 6);
+  assert.equal(sent.filter((m) => m.type === 'intervene').length, 2);
+});
+
+test('M1.7 Sidecar installation requires separate confirmation on an eligible Antigravity desk', (t) => {
+  const { viewer, sent, el } = setup(t);
+  const install = el('enableSidecar');
+  viewer.open({ ...row, setupSidecar: true });
+  assert.equal(install.hidden, true);
+  install.onclick();
+  viewer.open({ ...row, provider: 'agy', delivery: undefined, setupSidecar: true });
+  assert.equal(install.hidden, false);
+  assert.equal(el('enableBridge').hidden, true);
+  let agree = false;
+  stub(t, 'confirm', (prompt: string) => {
+    assert.match(prompt, /全局.*Sidecar.*Automations.*手动启用/);
+    return agree;
+  });
+  install.onclick();
+  assert.equal(sent.length, 0);
+  agree = true;
+  install.onclick();
+  viewer.disconnected();
+  install.onclick();
+  assert.deepEqual(sent, [{ type: 'enable-sidecar', i: -1 }]);
 });

@@ -58,6 +58,7 @@ function fixture(t: test.TestContext) {
   });
   const lead: Activity = {
     name: 'Lead',
+    project: '/tmp/p',
     id: 'cx1',
     root: 'cx1',
     thread: randomUUID(),
@@ -80,13 +81,20 @@ function fixture(t: test.TestContext) {
   let turn: string | undefined;
   let rows = [lead, ag];
   const current = () => directory([], rows);
-  const service = deliveryService(async () => current(), bridge, {
-    activeTurn: async () => turn,
-    deliverCodex: async (...args) => {
-      calls.push(args);
-      return args[2] ? 'accepted' : 'queued';
+  const service = deliveryService(
+    async () => current(),
+    bridge,
+    {
+      inspectCodex: async () => (turn ? { state: 'active', turn, direct: true } : { state: 'unloaded' }),
+      wakeCodex: async () => 'failed',
+      deliverCodex: async (...args) => {
+        calls.push(args);
+        return args[2] ? 'accepted' : 'queued';
+      },
     },
-  });
+    () => true,
+    { installed: () => false, online: () => false, install() {}, send: async () => 'failed', close() {} },
+  );
   const snapshot = () => service.describe(current());
   const responses: Receipt[] = [];
   const message = (row: Activity): Request => ({
@@ -222,10 +230,15 @@ test('M1.6 installs additively and only a matching Desktop PreInvocation can cla
   assert.deepEqual(await f.invoke(target, 'PostInvocation'), {});
   assert.deepEqual(await f.invoke(target, 'PreInvocation', f.lead.thread!), {});
   const got = await Promise.all([f.invoke(target), f.invoke(target)]);
-  assert.deepEqual(
-    got.filter((value) => Object.keys(value as object).length),
-    [{ injectSteps: [{ userMessage: m.text }] }],
-  );
+  const claimed = got.filter((value) => Object.keys(value as object).length) as {
+    injectSteps: { userMessage: string }[];
+  }[];
+  assert.equal(claimed.length, 1);
+  const prompt = claimed[0].injectSteps[0].userMessage;
+  assert.ok(prompt.startsWith(m.text + '\n'));
+  const tag = prompt.match(/<office-reply id="([0-9a-f-]{36})">/)![1];
+  assert.ok(f.service.replies(target)?.has(tag));
+  assert.equal(f.service.replies(f.lead.thread!), undefined);
   assert.deepEqual(await f.invoke(target), {});
   assert.equal(f.responses.at(-1)?.state, 'picked');
   assert.equal(f.responses.at(-1)?.nonce, m.nonce);

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Activity } from '../../shared/m1.js';
@@ -6,21 +8,59 @@ import { createSource as codex, conversation as codexMessages, linkedThreads } f
 import { codexOnline } from '../discovery/native-codex.js';
 import { createSource as agy, conversation as agyMessages } from '../discovery/agy.js';
 import { createSource as teams } from '../discovery/teams.js';
-import { deliveryService } from './delivery.js';
+import { deliveryService, folderKey } from './delivery.js';
 
 type Source = {
+  projects?: ReadonlySet<string>;
   name: string;
   read: () => Promise<Activity[]>;
   links?: (keys: Set<string>) => Promise<Map<string, string>>;
   online?: () => Promise<boolean>;
 };
 
-export function desktopSources(): Source[] {
+// A linked worktree runs the office while the desktop app may still own the main checkout.
+function projectFolders(project: string) {
+  const projects = new Set([folderKey(project)]);
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: project,
+      windowsHide: true,
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    }).trim();
+    if (path.isAbsolute(common) && !/^[\\/]{2}/.test(common) && path.basename(common) === '.git') {
+      const main = realpathSync.native(path.dirname(common));
+      const local = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd: project,
+        windowsHide: true,
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+      }).trim();
+      if (folderKey(local) === folderKey(project)) projects.add(folderKey(main));
+    }
+  } catch {
+    /* Non-Git folders use only the selected project. */
+  }
+  return projects;
+}
+
+export function desktopSources(project = process.cwd()): Source[] {
   const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+  const projects = projectFolders(project);
+  const desktop = codex(home, projects),
+    gravity = agy(path.join(homedir(), '.gemini'), projects);
+  const normalize = async (read: () => Promise<Activity[]>) =>
+    (await read()).map((row) => {
+      if (row.project && process.platform === 'win32' && /^[a-z]:/i.test(row.project))
+        return { ...row, project: row.project[0].toUpperCase() + row.project.slice(1) };
+      return row;
+    });
   return [
-    { name: 'Codex', read: codex(home), online: codexOnline },
+    { name: 'Codex', read: () => normalize(desktop), online: codexOnline, projects },
     { name: 'Swarm', read: teams(home), links: (keys) => linkedThreads(home, keys) },
-    { name: 'Antigravity', read: agy(path.join(homedir(), '.gemini')) },
+    { name: 'Antigravity', read: () => normalize(gravity), projects },
   ];
 }
 
@@ -114,7 +154,20 @@ export function directory(events: Activity[], rows: Activity[]) {
   return { items, readers, members };
 }
 
-export function watchSources(sources: Source[]) {
+export function watchSources(sources: Source[], dataDir?: string) {
+  const projects = sources.find((s) => s.projects)?.projects;
+  function view(events: Activity[], rows: Activity[]) {
+    const result = directory(events, rows);
+    // Keep verified team members beside their actual desktop lead, without moving unrelated worktrees.
+    if (projects && projects.size > 1)
+      for (const item of result.items) {
+        if (item.source !== 'swarm' || !item.project || !projects.has(folderKey(item.project))) continue;
+        const owner = result.readers.get(item.root);
+        if (owner?.project && owner.id === owner.root && projects.has(folderKey(owner.project)))
+          item.project = owner.project;
+      }
+    return { ...result, projects };
+  }
   const states = sources.map((source) => ({
     ...source,
     rows: [] as Activity[],
@@ -136,11 +189,13 @@ export function watchSources(sources: Source[]) {
   const delivery = deliveryService(
     async () => {
       const rows = await Promise.all(sources.map((source) => source.read().catch(() => [])));
-      return directory([], rows.flat());
+      return view([], rows.flat());
     },
     undefined,
     undefined,
     () => ready,
+    undefined,
+    dataDir,
   );
   function refreshCodex(active: ReturnType<typeof directory>, now: number) {
     if (closed) return;
@@ -177,6 +232,7 @@ export function watchSources(sources: Source[]) {
   }
   return {
     enable: delivery.enable,
+    enableSidecar: delivery.enableSidecar,
     submit: delivery.submit,
     codexLink(id: string) {
       const row = readers.get(id);
@@ -199,9 +255,15 @@ export function watchSources(sources: Source[]) {
               process.env.CODEX_HOME || path.join(homedir(), '.codex'),
               row.thread,
               before,
-              row.source === 'swarm' ? createHash('sha256').update(row.thread).digest('hex') : undefined,
+              row.source === 'swarm' || row.codexIdle
+                ? createHash('sha256').update(row.thread).digest('hex')
+                : undefined,
+              delivery.replies(row.thread),
             )
-          : await agyMessages(path.join(homedir(), '.gemini'), row.thread, before);
+          : await agyMessages(path.join(homedir(), '.gemini'), row.thread, before, {
+              projects,
+              receipts: delivery.replies(row.thread),
+            });
       if (readers.get(id)?.thread !== row.thread) throw Error('会话关联已经变更。');
       return page;
     },
@@ -230,7 +292,7 @@ export function watchSources(sources: Source[]) {
       const now = Date.now();
       const expired = (s: (typeof states)[number]) => s.pending && now - s.started > 15000;
       const available = states.filter((s) => !expired(s) && now - s.last < 30000);
-      const active = directory(
+      const active = view(
         events,
         available.flatMap((s) => s.rows),
       );

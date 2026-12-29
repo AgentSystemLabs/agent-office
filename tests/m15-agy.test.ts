@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { conversation, createSource } from '../src/server/discovery/agy.js';
+import { conversation, createSource, officeReplySuffix } from '../src/server/discovery/agy.js';
 
 function uint(n: number): Buffer {
   const bytes = [];
@@ -305,4 +305,84 @@ test('Antigravity conversation rechecks discovery, local files and cursors', asy
   assert.deepEqual(await conversation(home, thread), { messages: [] });
   unlinkSync(index);
   assert.deepEqual(await conversation(home, thread), { messages: [] });
+});
+
+test('only an exact office reply addressed to a receipt of this thread is public', async t => {
+  const { home, index, transcript, poll } = setup(t);
+  const thread = randomUUID(), id = randomUUID(), other = randomUUID();
+  writeFileSync(index, summary(thread, pathToFileURL(home).href));
+  const wrap = (body: string, nonce: string = id) => '<office-reply id="' + nonce + '">' + body + '</office-reply>';
+  const reply = (content: string, fields: object = {}) =>
+    input(content, { type: 'PLANNER_RESPONSE', source: 'MODEL', thinking: 'private', ...fields });
+  const blocked = [{ source: 'USER_EXPLICIT' }, { type: 'GENERIC' }, { status: 'RUNNING' }, { status: 'ERROR' },
+    { hidden: true }, { internal: true }, { synthetic: true }, { visible: false }, { role: 'user' },
+    { public: false }, { private: true }, { visibility: 'internal' },
+    { is_complete_response: false }, { channel: 'analysis' }, { phase: 'planning' }, { target: 'TARGET_ENVIRONMENT' },
+    { recipient: 'tool' }, { truncated_fields: ['content'] }, { truncated: true }, { tool_calls: [{ name: 'read_file' }] }];
+  const rejected = [wrap('private', other), wrap('private', 'short'), 'private' + wrap('private'), wrap('private') + ' ',
+    wrap(wrap('private')), wrap('<think>private</think>'), wrap('Message Type: NEW_TASK\nprivate'), wrap('  ')];
+  transcript(thread, input('问题') + reply('private', { thinking: wrap('private') }) +
+    blocked.map(flag => reply(wrap('private'), flag)).join('') + rejected.map(body => reply(body)).join('') +
+    reply(wrap('公开回复\npassword=private\n第二行'), { channel: 'final' }) + reply(wrap('private')).trimEnd());
+  assert.doesNotMatch(JSON.stringify(await poll()), /private|公开回复|office-reply/);
+  assert.deepEqual((await conversation(home, thread)).messages.map(m => m.text), ['问题']);
+  const receipts = new Set([id, 'short']);
+  const page = await conversation(home, thread, undefined, { receipts });
+  assert.deepEqual(page.messages.map(({ role, text }) => [role, text]),
+    [['user', '问题'], ['assistant', '公开回复\n[已隐藏敏感内容]\n第二行']]);
+  receipts.clear();
+  assert.deepEqual((await conversation(home, thread, undefined, { receipts })).messages.map(m => m.text), ['问题']);
+});
+
+test('Antigravity strips only the confirmed, exact office suffix from explicit input', async t => {
+  const { home, index, transcript } = setup(t);
+  const thread = randomUUID(), tag = randomUUID(), other = randomUUID();
+  const suffix = officeReplySuffix(tag), wrong = officeReplySuffix(other);
+  const changed = suffix.replace('仅将', '请将'), masked = officeReplySuffix('[已隐藏]');
+  writeFileSync(index, summary(thread, pathToFileURL(home).href));
+  transcript(thread, input('原文\n第二行' + suffix) +
+    input('<USER_REQUEST>\n原文二' + suffix + '\n</USER_REQUEST>\n<ADDITIONAL_METADATA>private</ADDITIONAL_METADATA>') +
+    input('另一会话' + wrong) + input('修改过' + changed) + input('引用' + suffix + '\n补充') +
+    input('保留无效编号' + officeReplySuffix('invalid')) + input('private' + suffix, { hidden: true }) +
+    input('<SYSTEM_MESSAGE>private</SYSTEM_MESSAGE>' + suffix));
+  assert.equal((await conversation(home, thread)).messages[0].text, '原文\n第二行' + masked);
+  const page = await conversation(home, thread, undefined, { receipts: new Set([randomUUID(), tag, 'invalid']) });
+  assert.deepEqual(page.messages.map(m => m.text), ['原文\n第二行', '原文二', '另一会话' + masked,
+    '修改过' + masked.replace('仅将', '请将'), '引用' + masked + '\n补充', '保留无效编号' + officeReplySuffix('invalid')]);
+});
+
+test('only the eight newest idle sessions per selected project extend recent discovery and reading', async t => {
+  const { home, index, transcript, poll } = setup(t);
+  const now = Date.now(), old = now - 600_000;
+  const project = path.join(home, 'Project A'), other = path.join(home, 'Project A extra');
+  const projects = new Set([process.platform === 'win32' ? project.toUpperCase() : project, home]);
+  const rows: Buffer[] = [];
+  function add(folder: string, at: number, state = 1, status = 'DONE') {
+    const thread = randomUUID();
+    rows.unshift(summary(thread, pathToFileURL(folder).href, { at, state }));
+    transcript(thread, input('可读', { created_at: new Date(at).toISOString(), status }));
+    return thread;
+  }
+  const recent = add(other, now, 2);
+  const ids = Array.from({ length: 9 }, (_, i) => add(project, old - i * 1000));
+  const second = add(home, old - 10_000);
+  const excluded = [ids[8], add(other, old), add(path.join(project, 'child'), old), add(project, old, 2),
+    add(home, old, 1, 'RUNNING')];
+  writeFileSync(index, Buffer.concat(rows));
+  assert.deepEqual((await poll()).map(row => row.thread), [recent]);
+  const read = createSource(home, projects);
+  const discovered = await read();
+  assert.deepEqual(discovered.map(row => row.thread), [recent, ...ids.slice(0, 8), second]);
+  assert(discovered.slice(1).every(row => !row.live && row.status === '空闲' && row.at <= old));
+  for (const id of excluded) assert.deepEqual(await conversation(home, id, undefined, { projects }), { messages: [] });
+  assert.deepEqual(await conversation(home, second), { messages: [] });
+  assert.deepEqual(await conversation(home, second, undefined, { projects: new Set(['.', home.slice(2)]) }), { messages: [] });
+  assert.deepEqual((await conversation(home, ids[7], undefined, { projects })).messages.map(m => m.text), ['可读']);
+  projects.clear();
+  assert.deepEqual((await read()).map(row => row.thread), [recent]);
+  projects.add(home);
+  assert.deepEqual((await read()).map(row => row.thread), [recent, second]);
+  t.mock.method(Date, 'now', () => now + 301_000);
+  assert.deepEqual((await read()).map(row => row.thread), [second]);
+  assert.deepEqual(await poll(), []);
 });

@@ -76,7 +76,7 @@ export async function serveOffice(opt: {
   if (!addr || typeof addr === 'string') throw Error('无法绑定本地端口');
   host = '127.0.0.1:' + addr.port;
   const events = createEvents(project, dataDir);
-  const desktops = watchSources(opt.discover ? desktopSources() : []);
+  const desktops = watchSources(opt.discover ? desktopSources(project) : [], dataDir);
   function push(ws: WebSocket, update: Update) {
     if (ws.readyState !== WebSocket.OPEN) return;
     if (ws.bufferedAmount > 4 * 1024 * 1024) {
@@ -172,6 +172,16 @@ export async function serveOffice(opt: {
         const m: Request = JSON.parse(data.toString());
         if (m.type === 'intervene') {
           await desktops.submit(m, respond, () => ws.readyState === WebSocket.OPEN);
+          return;
+        }
+        if (m.type === 'enable-sidecar') {
+          try {
+            desktops.enableSidecar();
+            respond(activity());
+            notice('已安装。请在反重力的自动化页面启用 Agent Office。');
+          } catch {
+            notice('安装失败，请检查是否有同名 Sidecar 或目录权限异常。');
+          }
           return;
         }
         if (m.type === 'enable-bridge') {

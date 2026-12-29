@@ -14,7 +14,9 @@ export interface WorkStep {
 }
 export const stepNames = { task: '任务', progress: '进展', tool: '操作', result: '结果', file: '文件' };
 export interface Activity {
-  delivery?: { key: string; stable?: string; mode: 'queue' | 'hook' | 'relay' | 'steer' };
+  codexIdle?: boolean;
+  delivery?: { key: string; stable?: string; mode: 'queue' | 'hook' | 'relay' | 'steer' | 'wake' | 'sidecar' };
+  setupSidecar?: boolean;
   blocked?: string;
   setup?: boolean;
   readable?: boolean;
@@ -88,6 +90,7 @@ export type Request = {
     | 'conversation'
     | 'intervene'
     | 'enable-bridge'
+    | 'enable-sidecar'
     | 'open-original';
   target?: string;
   nonce?: string;

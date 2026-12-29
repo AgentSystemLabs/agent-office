@@ -43,7 +43,12 @@ let autoSelect = true;
 let activeSlot = -1;
 const localSeat = (i: number) =>
   i >= 0 && (focus === i && desk.open ? activeSlot >= 0 : !!selected && selected.base >= 0 && !selected.people[i]);
-const viewer = threadViewer(send, notice, () => voice.cancel());
+const viewer = threadViewer(
+  send,
+  notice,
+  () => voice.cancel(),
+  () => (connected ? events : []),
+);
 const voice = voiceInput(notice, (text) => {
   if (owned() && seats[activeSlot].state === 'running') terminals[activeSlot].paste(text);
 });

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent Office · 桌面会话 M1.6</title>
+    <title>Agent Office · 桌面会话 M1.7</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f2236'/%3E%3Cpath d='M5 24 14 7h4l9 17h-5l-6-12-6 12' fill='%23ff9069'/%3E%3C/svg%3E"
@@ -101,9 +101,11 @@
           <button id="earlier">加载更早消息</button>
           <div id="messages"></div>
         </div>
+        <div id="handoff"></div>
         <div class="toolbar" id="routeBar">
           <span id="route"></span>
-          <button id="enableBridge" hidden>启用 Antigravity 输入</button>
+          <button id="enableSidecar" hidden>安装 Antigravity Sidecar</button>
+          <button id="enableBridge" hidden>启用下次取件</button>
         </div>
         <div class="toolbar" id="draftBar" hidden>
           <textarea

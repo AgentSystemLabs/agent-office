@@ -9,7 +9,14 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const turnId = /^[A-Za-z0-9_-]{1,128}$/;
 const timeout = 7000;
 const maxInput = 4000 + 256; // Delivery limits user text separately, before adding the member address.
-type Delivery = 'accepted' | 'queued' | 'failed' | 'unknown';
+type DirectDelivery = 'accepted' | 'failed' | 'unknown';
+type Delivery = DirectDelivery | 'queued';
+type Inspection = {
+  state: 'active' | 'idle' | 'unloaded' | 'restricted' | 'offline';
+  turn?: string;
+  direct?: boolean;
+};
+type Turn = { id?: string; status?: string };
 type RpcResult = {
   userAgent?: string;
   data?: unknown[];
@@ -17,13 +24,18 @@ type RpcResult = {
   thread?: {
     id: string;
     ephemeral?: boolean;
-    parentThreadId?: string;
-    source?: { subAgent?: unknown };
-    canAcceptDirectInput?: boolean;
+    parentThreadId?: string | null;
+    source?: string | { subAgent?: unknown };
+    canAcceptDirectInput?: boolean | null;
     status?: { type: string };
   };
   turnId?: string;
+  turn?: Turn;
 };
+
+function inProgressId(turn?: Turn) {
+  if (turn?.status === 'inProgress' && typeof turn.id === 'string' && turnId.test(turn.id)) return turn.id;
+}
 
 function launcher(args: string[]) {
   const exe = WIN && resolveCommand('codex.exe');
@@ -37,7 +49,9 @@ function launcher(args: string[]) {
 }
 
 // The official proxy relays WebSocket bytes over stdio. The handshake URL never opens a TCP socket.
-async function inspect(threadId?: string, steer?: { expected: string; text: string }) {
+async function inspect(threadId?: string, send?: { expected?: string; text: string }): Promise<{
+  online?: true; info?: Inspection; delivery?: DirectDelivery;
+} | undefined> {
   const { file, argv, env } = launcher(['app-server', 'proxy']);
   const proc = childProcess.spawn(file, argv, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   // @ts-expect-error Node accepts native pipe pairs here. The declared Web Streams adapter crashes on teardown in Node 24.
@@ -47,6 +61,7 @@ async function inspect(threadId?: string, steer?: { expected: string; text: stri
   });
   let id = 0;
   let sent = false;
+  const outcome = (accepted = false) => ({ delivery: accepted ? 'accepted' : sent ? 'unknown' : 'failed' } as const);
   let pending: ((result?: RpcResult) => void) | undefined;
   const disconnected = () => pending?.();
   const timer = setTimeout(disconnected, timeout);
@@ -66,7 +81,7 @@ async function inspect(threadId?: string, steer?: { expected: string; text: stri
   const request = (method: string, params: object) => new Promise<RpcResult | undefined>(resolve => {
     pending = resolve;
     if (ws.readyState !== WebSocket.OPEN) return disconnected();
-    if (method === 'turn/steer') sent = true;
+    if (method === 'turn/steer' || method === 'turn/start') sent = true;
     ws.send(JSON.stringify({ method, params, id: ++id }));
   });
   try {
@@ -75,33 +90,53 @@ async function inspect(threadId?: string, steer?: { expected: string; text: stri
       ws.once('open', () => resolve(true));
     });
     if (!connected) return;
-    const hello = await request('initialize', { clientInfo: { name: 'agent_office', version: '0.1.0' } });
+    const hello = await request('initialize', {
+      clientInfo: { name: 'agent_office', version: '0.1.0' },
+      capabilities: { experimentalApi: true }, // Thread.canAcceptDirectInput is opt-in.
+    });
     if (typeof hello?.userAgent !== 'string' || !hello.userAgent.trim()) return;
     ws.send(JSON.stringify({ method: 'initialized' }));
     if (threadId === undefined) return { online: true };
+    const unloaded = { info: { state: 'unloaded' } } as const;
     let cursor: string | undefined;
     for (;;) {
       const page = await request('thread/loaded/list', { limit: 100, cursor });
       if (!Array.isArray(page?.data)) return;
       if (page.data.includes(threadId)) break;
-      if (!page.nextCursor || page.nextCursor === cursor) return;
+      if (page.nextCursor == null) return unloaded;
+      if (typeof page.nextCursor !== 'string' || !page.nextCursor || page.nextCursor === cursor) return;
       cursor = page.nextCursor;
     }
-    const thread = (await request('thread/read', { threadId, includeTurns: false }))?.thread;
-    if (thread?.id !== threadId || thread.ephemeral || thread.status?.type !== 'active' ||
-        thread.canAcceptDirectInput === false ||
-        ((thread.parentThreadId || thread.source?.subAgent) && thread.canAcceptDirectInput !== true)) return;
+    const restricted = { info: { state: 'restricted' } } as const;
+    const result = await request('thread/read', { threadId, includeTurns: false });
+    if (!result) return;
+    const thread = result.thread;
+    if (thread?.id !== threadId || thread.ephemeral) return restricted;
+    const status = thread.status?.type;
+    if (status === 'notLoaded') return unloaded;
+    const direct = thread.canAcceptDirectInput;
+    if (status === 'idle') {
+      if (direct !== true || send?.expected !== undefined) return restricted;
+      if (!send) return { info: { state: 'idle', direct } };
+      const ack = await request('turn/start', { threadId, input: [{ type: 'text', text: send.text }] });
+      return outcome(!!inProgressId(ack?.turn));
+    }
+    // Older servers omit the capability. Only preserve steering for a known root.
+    const legacyRoot = direct === undefined && thread.parentThreadId === null &&
+      (typeof thread.source !== 'object' || thread.source?.subAgent === undefined);
+    if (status !== 'active' || (direct !== true && !legacyRoot) || (send && !send.expected)) return restricted;
     const turns = await request('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' });
-    const turn = turns?.data?.[0] as { status?: string; id?: string } | undefined;
-    if (turn?.status !== 'inProgress' || typeof turn.id !== 'string' || !turnId.test(turn.id)) return;
-    if (!steer) return { active: turn.id };
-    if (turn.id !== steer.expected) return;
+    if (!Array.isArray(turns?.data) || turns.data.length !== 1) return restricted;
+    const turn = inProgressId(turns.data[0] as Turn);
+    if (!turn) return restricted;
+    if (!send) return { info: { state: 'active', turn, direct } };
+    if (turn !== send.expected) return restricted;
     const ack = await request('turn/steer', {
-      threadId, expectedTurnId: steer.expected, input: [{ type: 'text', text: steer.text }],
+      threadId, expectedTurnId: send.expected, input: [{ type: 'text', text: send.text }],
     });
-    return { accepted: ack?.turnId === steer.expected, sent };
+    return outcome(ack?.turnId === send.expected);
   } catch {
-    return { sent };
+    return outcome();
   } finally {
     clearTimeout(timer);
     ws.terminate();
@@ -113,20 +148,31 @@ export async function codexOnline(): Promise<boolean> {
   return (await inspect().catch(() => undefined))?.online === true;
 }
 
+export async function inspectCodex(thread: string): Promise<Inspection> {
+  if (typeof thread !== 'string' || !uuid.test(thread)) return { state: 'restricted' };
+  return (await inspect(thread).catch(() => undefined))?.info ?? { state: 'offline' };
+}
+
 export async function activeTurn(thread: string): Promise<string | undefined> {
-  if (typeof thread !== 'string' || !uuid.test(thread)) return;
-  return (await inspect(thread).catch(() => undefined))?.active;
+  return (await inspectCodex(thread)).turn;
+}
+
+function validInput(thread: string, text: string) {
+  return typeof thread === 'string' && uuid.test(thread) &&
+    typeof text === 'string' && text.length <= maxInput && !!text.trim() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text);
+}
+
+export async function wakeCodex(thread: string, text: string): Promise<DirectDelivery> {
+  if (!validInput(thread, text)) return 'failed';
+  return (await inspect(thread, { text }).catch(() => undefined))?.delivery ?? 'failed';
 }
 
 export async function deliverCodex(thread: string, text: string, expectedTurn?: string): Promise<Delivery> {
-  if (typeof thread !== 'string' || !uuid.test(thread) ||
-      typeof text !== 'string' || text.length > maxInput || !text.trim() || text.includes('\0'))
-    return 'failed';
+  if (!validInput(thread, text)) return 'failed';
   try {
     if (expectedTurn !== undefined) {
       if (typeof expectedTurn !== 'string' || !turnId.test(expectedTurn)) return 'failed';
-      const result = await inspect(thread, { expected: expectedTurn, text });
-      return result?.accepted ? 'accepted' : result?.sent ? 'unknown' : 'failed';
+      return (await inspect(thread, { expected: expectedTurn, text }))?.delivery ?? 'failed';
     }
     // An explicit endpoint prevents the CLI from creating an embedded server when the daemon disappears.
     const { file, argv, env } = launcher(['queue', '--remote', 'unix://', '--thread', thread, '--message=' + text]);

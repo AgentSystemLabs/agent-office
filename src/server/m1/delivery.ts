@@ -1,11 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Activity, Request, Update } from '../../shared/m1.js';
-import { activeTurn, deliverCodex } from '../discovery/native-codex.js';
+import { officeReplySuffix } from '../discovery/agy.js';
+import { inspectCodex, deliverCodex, wakeCodex } from '../discovery/native-codex.js';
+import { antigravitySidecar } from './sidecar.js';
 import { antigravityBridge, threadId } from './bridge.js';
 
 type Receipt = Extract<Update, { type: 'delivery' }>;
 type Mode = NonNullable<Activity['delivery']>['mode'];
-export type Directory = { items: Activity[]; readers: Map<string, Activity>; members: Map<string, Activity> };
+export type Directory = {
+  items: Activity[];
+  readers: Map<string, Activity>;
+  members: Map<string, Activity>;
+  projects?: ReadonlySet<string>;
+};
+export const folderKey = (p: string) =>
+  process.platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p);
 const feedback = {
   accepted: 'Codex 已接受当前轮次的追加输入。',
   queued: '已进入 Codex 原会话队列，等待处理。',
@@ -18,8 +29,10 @@ const feedback = {
 export function deliveryService(
   fresh: () => Promise<Directory>,
   bridge = antigravityBridge(),
-  native = { activeTurn, deliverCodex },
+  native = { inspectCodex, deliverCodex, wakeCodex },
   online: () => boolean = () => true,
+  sidecar = antigravitySidecar(),
+  dataDir?: string,
 ) {
   const salt = randomUUID();
   const token = (...parts: unknown[]) =>
@@ -29,7 +42,59 @@ export function deliveryService(
       .slice(0, 32);
   const pending = new Set<string>();
   const seen = new Map<string, number>();
-  const probes = new Map<string, { at: number; turn?: string; busy?: boolean }>();
+  const probes = new Map<string, { at: number; info?: Awaited<ReturnType<typeof inspectCodex>>; busy?: boolean }>();
+  // Persist acknowledgements only, never the request or the reply body.
+  const receipts = dataDir && path.join(dataDir, 'office-receipts.json');
+  const digest = (thread: string) => createHash('sha256').update(thread).digest('hex');
+  const replies = new Map<string, Set<string>>();
+  if (receipts)
+    try {
+      const stat = lstatSync(receipts);
+      if (stat.isFile() && stat.size < 2 * 1024 * 1024) {
+        const entries: unknown = JSON.parse(readFileSync(receipts, 'utf8'));
+        if (Array.isArray(entries))
+          for (const pair of entries.slice(-200)) {
+            if (
+              !Array.isArray(pair) ||
+              typeof pair[0] !== 'string' ||
+              !/^[0-9a-f]{64}$/.test(pair[0]) ||
+              !Array.isArray(pair[1])
+            )
+              continue;
+            replies.set(
+              pair[0],
+              new Set<string>(
+                pair[1]
+                  .filter((id) => typeof id === 'string' && (threadId.test(id) || /^[0-9a-f]{64}$/.test(id)))
+                  .slice(-100),
+              ),
+            );
+          }
+      }
+    } catch {
+      /* Missing or unreadable receipts cannot authorize a reply. */
+    }
+  function remember(thread: string, tag: string) {
+    if (closed) return;
+    const key = digest(thread);
+    const ids = replies.get(key) ?? new Set<string>();
+    ids.add(tag);
+    if (ids.size > 100) ids.delete(ids.values().next().value!);
+    replies.delete(key);
+    replies.set(key, ids);
+    if (replies.size > 200) replies.delete(replies.keys().next().value!);
+    if (receipts)
+      try {
+        const tmp = receipts + '.' + randomUUID();
+        writeFileSync(tmp, JSON.stringify(Array.from(replies, ([key, set]) => [key, [...set]])), {
+          flag: 'wx',
+          mode: 0o600,
+        });
+        renameSync(tmp, receipts);
+      } catch {
+        /* Keep the in-memory acknowledgement. A persistence error must never cause a resend. */
+      }
+  }
   let closed = false;
   let current: Directory | undefined;
 
@@ -38,36 +103,63 @@ export function deliveryService(
     if (closed || !online() || reader.source !== 'codex' || !id || !threadId.test(id)) return;
     const old = probes.get(id);
     if (old && (old.busy || Date.now() - old.at < 5000)) return;
-    probes.set(id, { at: Date.now(), busy: true, turn: old?.turn });
+    probes.set(id, { at: Date.now(), busy: true, info: old?.info });
     void native
-      .activeTurn(id)
+      .inspectCodex(id)
       .catch(() => undefined)
-      .then((turn) => {
-        if (!closed) probes.set(id, { turn, at: Date.now() });
+      .then((info) => {
+        if (!closed) probes.set(id, { info, at: Date.now() });
       });
   }
 
-  function resolve(row: Activity, directory: Directory, hooked: boolean) {
+  function unavailable(thread: string) {
+    const state = probes.get(thread)?.info?.state;
+    return state === 'restricted' || state === 'offline';
+  }
+
+  function resolve(row: Activity, directory: Directory, hooked: boolean, connectedSidecar: boolean) {
     if (closed || row.seat !== undefined) return;
     const { readers, members } = directory;
     const reader = readers.get(row.id);
     const member = members.get(row.id);
     if (row.source === 'swarm' && !member) return;
+    const sameProject = (other: Activity) => {
+      if (!row.project || !other.project) return false;
+      const a = folderKey(row.project),
+        b = folderKey(other.project);
+      return a === b || (directory.projects?.has(a) && directory.projects.has(b));
+    };
+    if (row.source === 'swarm' && reader && !sameProject(reader)) return;
     const direct = reader?.thread;
     const valid = direct && threadId.test(direct) && reader.provider === row.provider;
     function route(mode: Mode, thread: string, turn?: string, prefix = '') {
-      const stable = token(row.id, row.provider, row.project, member?.thread, direct, thread);
+      const stable = token(
+        row.id,
+        row.provider,
+        row.project,
+        member?.thread,
+        direct,
+        thread,
+        reader?.project,
+        readers.get(row.root)?.project,
+      );
       const key = token(stable, mode, turn, prefix);
       return { delivery: { mode, key, stable }, thread, turn, prefix };
     }
     if (row.provider === 'agy') {
+      if (valid && reader.source === 'agy' && connectedSidecar) return route('sidecar', direct);
       if (valid && reader.source === 'agy' && hooked) return route('hook', direct);
       return;
     }
     if (!online()) return;
     if (valid && reader.source === 'codex') {
-      const turn = probes.get(direct)?.turn;
-      if (turn) return route('steer', direct, turn);
+      const info = probes.get(direct)?.info;
+      const root = row.id === row.root && reader.id === reader.root;
+      if (info?.state === 'active' && info.turn && (root || info.direct === true))
+        return route('steer', direct, info.turn);
+      if (info?.state === 'idle' && info.direct && !reader.live && (reader.codexIdle || !root))
+        return route('wake', direct);
+      if (info?.state === 'offline' || (root && unavailable(direct))) return;
       if (row.id === row.root && reader.id === reader.root) return route('queue', direct);
     }
     // Only a real relationship can authorize a relay. Never substitute a same-name worker or project.
@@ -75,9 +167,11 @@ export function deliveryService(
     const lead = readers.get(row.root);
     if (
       lead?.source !== 'codex' ||
+      !sameProject(lead) ||
       lead.id !== lead.root ||
       !lead.thread ||
       !threadId.test(lead.thread) ||
+      unavailable(lead.thread) ||
       lead.thread === direct ||
       !directory.items.some((x) => x.id === row.root && x.seat === undefined)
     )
@@ -106,19 +200,30 @@ export function deliveryService(
   function describe(directory: Directory) {
     current = directory;
     for (const [id, p] of probes) if (Date.now() - p.at > 60000) probes.delete(id);
-    const hooked = directory.items.some((r) => r.provider === 'agy') && bridge.installed();
+    const gravity = directory.items.some((r) => r.provider === 'agy');
+    const hooked = gravity && bridge.installed();
+    const connectedSidecar = gravity && sidecar.online();
+    const offer = gravity && !connectedSidecar && !sidecar.installed();
     return directory.items.map((row) => {
-      const target = resolve(row, directory, hooked);
-      if (target) return { ...row, delivery: target.delivery };
+      const target = resolve(row, directory, hooked, connectedSidecar);
+      const setupSidecar = offer && row.provider === 'agy' && row.readable;
+      if (target) return { ...row, setupSidecar, delivery: target.delivery };
       if (row.provider === 'codex' && !online()) return { ...row, blocked: '只读 · 等待连接本机 Codex 服务' };
       if (!hooked && row.provider === 'agy' && row.readable)
-        return { ...row, setup: true, blocked: '只读 · 尚未启用反重力原会话输入' };
+        return {
+          ...row,
+          setupSidecar,
+          setup: true,
+          blocked: offer ? '只读 · 尚未启用反重力原会话输入' : '只读 · 请在反重力的自动化页面启用 Agent Office',
+        };
       return row;
     });
   }
   function lookup(dir: Directory | undefined, id: string) {
     const row = dir?.items.find((r) => r.id === id);
-    return row && dir ? resolve(row, dir, row.provider === 'agy' && bridge.installed()) : undefined;
+    return row && dir
+      ? resolve(row, dir, row.provider === 'agy' && bridge.installed(), row.provider === 'agy' && sidecar.online())
+      : undefined;
   }
 
   async function submit(m: Request, respond: (receipt: Receipt) => void, connected: () => boolean) {
@@ -150,16 +255,46 @@ export function deliveryService(
     seen.set(nonce, Date.now());
     pending.add(previous.thread);
     try {
+      // Queueing does not go through the native turn checks. Recheck the actual receiving thread.
+      if (previous.delivery.mode === 'relay' || previous.delivery.mode === 'queue') {
+        const info = await native.inspectCodex(previous.thread).catch(() => undefined);
+        if (closed || !info) return receipt('failed', '无法核实接收方状态，未发送。');
+        if (info.state === 'unloaded') probes.delete(previous.thread);
+        else probes.set(previous.thread, { info, at: Date.now() });
+        if (unavailable(previous.thread)) return receipt('failed', '接收方已离线或只读，未发送。');
+      }
       const next = lookup(await fresh(), id);
       if (!connected() || next?.delivery.key !== target || lookup(current, id)?.delivery.key !== target)
         return receipt('failed', '原会话或轮次已变化，未发送。');
-      if (next.delivery.mode === 'hook') {
-        await bridge.enqueue(next.thread, text, (state) => receipt(state));
+      if (next.delivery.mode === 'hook' || next.delivery.mode === 'sidecar') {
+        const tag = randomUUID();
+        const request = text + officeReplySuffix(tag);
+        if (next.delivery.mode === 'sidecar') {
+          const status = await sidecar.send(next.thread, request).catch(() => 'unknown' as const);
+          if (status === 'accepted') {
+            remember(next.thread, tag);
+            return receipt(status, 'Sidecar 已向指定的反重力原会话发送，等待公开回复。');
+          }
+          return receipt(status);
+        }
+        if (request.length > 4000) return receipt('failed', '钩子需要预留回信格式，请将消息缩短到 3800 字以内。');
+        await bridge.enqueue(next.thread, request, (state) => {
+          if (state === 'picked') remember(next.thread, tag);
+          receipt(state);
+        });
         return receipt('queued', '等待反重力下次调用模型时取件，3 分钟后过期。不会唤醒空闲会话。');
+      }
+      if (next.delivery.mode === 'wake') {
+        const result = await native.wakeCodex(next.thread, text).catch(() => 'unknown' as const);
+        probes.delete(next.thread);
+        if (result === 'accepted') return receipt(result, 'Codex 已在原会话开始新一轮，等待回复。');
+        return receipt(result);
       }
       const state = await native
         .deliverCodex(next.thread, next.prefix + text, next.turn)
         .catch(() => 'unknown' as const);
+      // The desktop queue may omit user_message. Only the exact text accepted for this thread is public.
+      if (state === 'queued') remember(next.thread, digest(next.prefix + text));
       if (next.delivery.mode === 'relay' && state === 'queued')
         return receipt(state, '已进入负责人原会话队列，尚未确认转达给成员。');
       receipt(state);
@@ -173,6 +308,14 @@ export function deliveryService(
     describe,
     probe,
     submit,
+    replies(thread: string): ReadonlySet<string> | undefined {
+      return replies.get(digest(thread));
+    },
+    enableSidecar() {
+      if (!current?.items.some((item) => item.provider === 'agy' && item.readable))
+        throw Error('未发现可验证的反重力会话。');
+      sidecar.install();
+    },
     enable() {
       if (!current?.items.some((item) => item.provider === 'agy' && item.readable))
         throw Error('未发现可验证的反重力会话。');
@@ -182,6 +325,8 @@ export function deliveryService(
       closed = true;
       current = undefined;
       bridge.close();
+      sidecar.close();
+      replies.clear();
       probes.clear();
     },
   };

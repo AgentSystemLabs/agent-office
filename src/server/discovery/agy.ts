@@ -53,9 +53,15 @@ function project(uri: string) {
   } catch { return ''; }
 }
 
-function summaries(buf: Buffer) {
+function folderKey(folder: string) {
+  if (process.platform === 'win32') return /^[a-z]:[\\/]/i.test(folder) ? path.resolve(folder).toLowerCase() : '';
+  return path.isAbsolute(folder) ? path.resolve(folder) : '';
+}
+
+function summaries(buf: Buffer, projects?: ReadonlySet<string>) {
   const rows = [];
   const now = Date.now();
+  const roots = new Set(Array.from(projects ?? [], folderKey).filter(Boolean));
   for (const [tag, value] of fields(buf)) {
     if (tag !== 1) continue;
     const entry = message(value), thread = string(entry[1]);
@@ -63,7 +69,13 @@ function summaries(buf: Buffer) {
     const row = message(entry[2]), time = message(row[3]), nanos = time[2] ?? 0;
     if (typeof time[1] !== 'number' || typeof nanos !== 'number' || nanos >= 1e9) continue;
     const at = time[1] * 1000 + Math.floor(nanos / 1e6);
-    if (!(at <= now && now - at <= recent) || (row[5] !== 1 && row[5] !== 2)) continue;
+    const idle = now - at > recent;
+    if (!(at > 0 && at <= now) || (row[5] !== 1 && row[5] !== 2) || (idle && (!roots.size || row[5] !== 1))) continue;
+
+    let workspaces = 0;
+    for (const [field] of fields(entry[2])) if (field === 9) workspaces++;
+    const folder = workspaces === 1 ? project(string(message(row[9])[1])) : '';
+    if (idle && (!folder || !roots.has(folderKey(folder)))) continue;
 
     // Desktop summary: workspace URI (9.1), parent/root IDs (17.5/6) and agent (17.8).
     const meta = message(row[17]), parent = string(meta[5]), root = string(meta[6]);
@@ -71,12 +83,15 @@ function summaries(buf: Buffer) {
     const agent = message(meta[8]);
     const swarm = root !== thread && string(agent[1]) === 'worker' && string(agent[2]).startsWith('Swarm Worker (');
     const label = root === thread ? 'Antigravity' : swarm ? 'Swarm 子成员' : '子成员';
-    let workspaces = 0;
-    for (const [field] of fields(entry[2])) if (field === 9) workspaces++;
-    const folder = workspaces === 1 ? project(string(message(row[9])[1])) : '';
-    rows.push({ thread, root: key(root), id: key(thread), at, active: row[5] === 2, label, project: folder });
+    rows.push({ thread, root: key(root), id: key(thread), at, active: row[5] === 2, idle, label, project: folder });
   }
-  return rows.sort((a, b) => b.at - a.at).slice(0, 128);
+  const counts = new Map<string, number>();
+  return rows.sort((a, b) => b.at - a.at).filter(row => {
+    if (!row.idle) return true;
+    const folder = folderKey(row.project), count = counts.get(folder) ?? 0;
+    counts.set(folder, count + 1);
+    return count < 8;
+  }).slice(0, 128);
 }
 
 function tool(name: unknown) {
@@ -176,45 +191,74 @@ function transcript(brain: string, thread: string) {
   return path.join(brain, thread, '.system_generated', 'logs', 'transcript.jsonl');
 }
 
-function explicitInput(line: string) {
+export function officeReplySuffix(tag: string) {
+  return '\n\n[办公室回信] 仅将面向用户的公开最终答复写在以下标签内，替换“正文”，不要输出其他内容、标签外空白或思考过程。正文请用纯文本，避免尖括号。\n' +
+    '<office-reply id="' + tag + '">正文</office-reply>';
+}
+
+function publicMessage(line: string, receipts?: ReadonlySet<string>): Conversation['messages'][number] | undefined {
   const event = parse(line);
-  // PLANNER_RESPONSE also represents internal planning. No public-reply marker is available.
-  if (event?.type !== 'USER_INPUT' || event.source !== 'USER_EXPLICIT' || event.status !== 'DONE' ||
-      event.hidden || event.internal || event.synthetic || event.visible === false ||
-      event.recipient || (event.channel != null && event.channel !== 'user') ||
-      (event.role != null && event.role !== 'user') || event.truncated_fields ||
-      typeof event.content !== 'string' || typeof event.created_at !== 'string' || event.tool_calls || event.thinking) return;
+  if (event?.status !== 'DONE' || event.truncated_fields || event.truncated || event.tool_calls ||
+      event.hidden || event.internal || event.synthetic || event.visible === false || event.public === false ||
+      event.private || (event.visibility != null && event.visibility !== 'public') ||
+      event.recipient || typeof event.content !== 'string' || typeof event.created_at !== 'string') return;
   const at = Date.parse(event.created_at);
   if (!(at > 0 && at <= Date.now())) return;
-  const request = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(event.content);
-  const body = request?.[1] ?? event.content;
+  const reply = event.type === 'PLANNER_RESPONSE';
+  let body: string;
+  if (reply) {
+    // Planner text is private by default. Only accept a whole, explicitly addressed office reply.
+    if (!receipts?.size || event.source !== 'MODEL' || event.is_complete_response === false ||
+        (event.role != null && event.role !== 'assistant') || (event.channel != null && event.channel !== 'final') ||
+        (event.phase != null && event.phase !== 'final_answer') || (event.target != null && event.target !== 'TARGET_USER')) return;
+    const match = /^<office-reply id="([a-f0-9-]{36})">([^<>]+)<\/office-reply>$/.exec(event.content);
+    if (!match || !uuid.test(match[1]) || !receipts.has(match[1])) return;
+    body = match[2];
+  } else {
+    if (event.type !== 'USER_INPUT' || event.source !== 'USER_EXPLICIT' || event.thinking ||
+        (event.channel != null && event.channel !== 'user') || (event.role != null && event.role !== 'user')) return;
+    const request = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(event.content);
+    body = request?.[1].trimEnd() ?? event.content;
+    if (receipts?.size && body.endsWith('</office-reply>')) {
+      for (const id of receipts) {
+        const suffix = officeReplySuffix(id);
+        if (uuid.test(id) && body.endsWith(suffix)) {
+          body = body.slice(0, -suffix.length);
+          break;
+        }
+      }
+    }
+  }
   if (/#\s*(?:AGENTS\.md instructions|Context from my IDE setup)|^Message Type:\s*(?:MESSAGE|NEW_TASK|FINAL_ANSWER)/im.test(body) ||
       /<\s*\/?(?:USER_REQUEST|ADDITIONAL_METADATA|SYSTEM\w*|(?:\w+_)?CONTEXT|USER_INFO|TOOL_\w+|(?:\w+_)?INSTRUCTIONS|DEVELOPER\w*)\b/i.test(body)) return;
   const text = safeMessage(body);
-  if (text) return { at, role: 'user' as const, text };
+  if (text) return { at, role: reply ? 'assistant' : 'user', text };
 }
 
-export async function conversation(home: string, thread: string, before?: number): Promise<Conversation> {
+export async function conversation(home: string, thread: string, before?: number,
+  opts?: { projects?: ReadonlySet<string>; receipts?: ReadonlySet<string> }): Promise<Conversation> {
   if (typeof thread !== 'string' || !uuid.test(thread) ||
       (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))) return { messages: [] };
   const dir = path.join(home, 'antigravity');
   const index = await readIndex(path.join(dir, 'agyhub_summaries_proto.pb')).catch(() => undefined);
-  if (!index || !summaries(index.buf).some(row => row.thread === thread)) return { messages: [] };
+  const row = index && summaries(index.buf, opts?.projects).find(row => row.thread === thread);
+  if (!row) return { messages: [] };
   const brain = await realpath(path.join(dir, 'brain')).catch(() => '');
   if (!brain || /^[\\/]{2}/.test(brain)) return { messages: [] };
   // Recheck the latest activity and read the page from the very same file.
   const page = await withFile(transcript(brain, thread), async fd => {
     // Recheck a large final tool record without increasing the polling window.
-    const current = await latest(fd, false) ?? await latest(fd, false, undefined, 4 * 1024 * 1024);
+    const current = await latest(fd, row) ?? await latest(fd, row, undefined, 4 * 1024 * 1024);
     if (!current || (before !== undefined && before > current.evidence.size)) return;
-    return conversationPage(fd, before ?? current.evidence.size, explicitInput);
+    return conversationPage(fd, before ?? current.evidence.size, line => publicMessage(line, opts?.receipts));
   }).catch(() => undefined);
   return page ?? { messages: [] };
 }
 
 type Evidence = { identity: string; size: number; at: number };
 
-async function latest(fd: FileHandle, active: boolean, last?: Evidence, tailSize = 128 * 1024) {
+async function latest(fd: FileHandle, { active, idle }: { active: boolean; idle: boolean },
+  last?: Evidence, tailSize = 128 * 1024) {
   const tail = await read(fd, tailSize, true);
   if (!tail) return;
   const { buf, start, stat } = tail;
@@ -223,7 +267,7 @@ async function latest(fd: FileHandle, active: boolean, last?: Evidence, tailSize
   // the timestamp or claim live activity based solely on file growth.
   if (start && buf.indexOf(10) === buf.lastIndexOf(10)) {
     const now = Date.now();
-    if (last?.identity === identity && stat.size > last.size && last.at <= now && now - last.at <= recent)
+    if (!idle && last?.identity === identity && stat.size > last.size && last.at <= now && now - last.at <= recent)
       return { evidence: last, at: last.at, status: '近期活动', live: false };
     return;
   }
@@ -234,8 +278,9 @@ async function latest(fd: FileHandle, active: boolean, last?: Evidence, tailSize
       !['USER_INPUT', 'PLANNER_RESPONSE', 'GENERIC', 'SYSTEM_MESSAGE', 'CHECKPOINT'].includes(event.type)) return;
   const at = Date.parse(event.created_at);
   const now = Date.now(), age = now - at;
-  if (!(age >= 0 && age <= recent)) return;
+  if (!(at > 0 && age >= 0) || (!idle && age > recent)) return;
   const evidence = { identity, size: stat.size, at };
+  if (idle) return event.status === 'DONE' ? { evidence, at, status: '空闲', live: false } : undefined;
   const steps = workSteps(lines, now);
   if (event.status === 'CANCELED') return { evidence, at, steps, status: '已中断', live: false };
   if (event.status === 'ERROR') return { evidence, at, steps, status: '执行出错', live: false };
@@ -248,10 +293,10 @@ async function latest(fd: FileHandle, active: boolean, last?: Evidence, tailSize
   return { evidence, at, steps, status, live, category: call ? tool(call.name) : undefined };
 }
 
-export function createSource(home: string): () => Promise<Activity[]> {
+export function createSource(home: string, projects?: ReadonlySet<string>): () => Promise<Activity[]> {
   const dir = path.join(home, 'antigravity');
   const index = path.join(dir, 'agyhub_summaries_proto.pb');
-  let stamp = '', rows: ReturnType<typeof summaries> = [];
+  let stamp = '', expires = 0, rows: ReturnType<typeof summaries> = [];
   let cache = new Map<string, Evidence>();
   return async () => {
     const previous = cache;
@@ -260,23 +305,23 @@ export function createSource(home: string): () => Promise<Activity[]> {
       if (e.code !== 'ENOENT') throw e;
     });
     if (!stat?.isFile()) return [];
-    const current = [stat.dev, stat.ino, stat.size, stat.mtimeMs].join('-');
-    if (stamp !== current) {
+    const current = JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, ...(projects ?? [])]);
+    if (stamp !== current || Date.now() > expires) {
       const data = await readIndex(index);
       if (!data) return [];
-      rows = summaries(data.buf);
+      rows = summaries(data.buf, projects);
+      expires = Math.min(...rows.filter(row => !row.idle).map(row => row.at + recent));
       stamp = current;
     }
     const items: Activity[] = [];
-    if (!rows.length || Date.now() - rows[0].at > recent) return items;
+    if (!rows.length) return items;
     // The desktop app can relocate the entire brain directory via a local junction.
     // Reject individual session redirects below that root in withFile().
     const brain = await realpath(path.join(dir, 'brain'));
     if (/^[\\/]{2}/.test(brain)) return items;
-    for (const { at, active, label, ...row } of rows) {
-      if (Date.now() - at > recent) break;
+    for (const { at, active, idle, label, ...row } of rows) {
       const event = await withFile(transcript(brain, row.thread), fd =>
-        latest(fd, active, previous.get(row.thread))).catch(() => undefined);
+        latest(fd, { active, idle }, previous.get(row.thread))).catch(() => undefined);
       if (!event) continue;
       const { evidence, category, ...activity } = event;
       cache.set(row.thread, evidence);

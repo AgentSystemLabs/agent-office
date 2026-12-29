@@ -7,9 +7,16 @@ import { safeDetail, safeMessage, safeProse } from '../m1/detail.js';
 import { conversationPage } from './conversation.js';
 
 const recent = 300_000;
+const recentLimit = 128;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const threadHash = (id: string) => createHash('sha256').update(id).digest('hex');
-const key = (id: string) => threadHash(id).slice(0, 24);
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const key = (id: string) => digest(id).slice(0, 24);
+
+function projectKey(folder: string) {
+  if (!folder) return '';
+  const project = path.resolve(folder);
+  return process.platform === 'win32' ? project.toLowerCase() : project;
+}
 
 function localPath(value: unknown) {
   if (typeof value !== 'string' || /[\x00-\x1f]/.test(value)) return '';
@@ -32,8 +39,8 @@ async function candidates(home: string, scope: 'recent' | 'ids' | 'linked' = 're
       'AND updated_at>=? ORDER BY updated_at DESC LIMIT ?';
     if (scope === 'ids') return db.prepare('SELECT id' + desktop).all(1, 512);
     const cwd = db.prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='cwd'").get() ? 'cwd' : 'NULL';
-    return db.prepare('SELECT id, rollout_path, ' + cwd + ' AS cwd' + desktop)
-      .all(scope === 'linked' ? 1 : Math.floor((Date.now() - recent) / 1000), scope === 'linked' ? 512 : 128);
+    return db.prepare('SELECT id, rollout_path, updated_at, ' + cwd + ' AS cwd' + desktop)
+      .all(scope === 'linked' ? 1 : Math.floor((Date.now() - recent) / 1000), scope === 'linked' ? 512 : recentLimit);
   } finally {
     db.close();
   }
@@ -45,7 +52,7 @@ export async function linkedThreads(home: string, hashes: ReadonlySet<string>): 
   if (!hashes.size) return result;
   for (const { id } of await candidates(home, 'ids')) {
     if (typeof id !== 'string' || !uuid.test(id)) continue;
-    const hash = threadHash(id);
+    const hash = digest(id);
     if (hashes.has(hash)) result.set(hash, id);
   }
   return result;
@@ -198,8 +205,8 @@ function latest(lines: string[]) {
     if (!Number.isFinite(at)) return;
     const kind = row.payload?.type;
     if (row.type === 'event_msg') {
-      if (kind === 'task_complete') return { at, status: '本轮结束', live: false };
-      if (kind === 'turn_aborted') return { at, status: '已中断', live: false };
+      if (kind === 'task_complete') return { at, status: '本轮结束', live: false, idle: true };
+      if (kind === 'turn_aborted') return { at, status: '已中断', live: false, idle: true };
       if (kind === 'task_started') return { at, status: '处理中', live: true };
     } else if (row.type === 'response_item') {
       // Pair the output before reporting activity. A late result after an abort
@@ -214,7 +221,7 @@ function latest(lines: string[]) {
   }
 }
 
-type Cached = { stat: Stats; item: Activity };
+type Cached = { stat: Stats; item: Activity; idleProject?: string };
 
 async function withRollout<T>(home: string, file: string, id: string, visit: (fd: FileHandle, stat: Stats) => Promise<T>) {
   const rel = path.relative(home, file);
@@ -258,8 +265,12 @@ async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached
     if (!start || !previous) return;
     return { stat, item: { ...previous, status: '近期活动', detail: 'Codex 桌面 · 暂无新记录', live: false } };
   }
-  const project = turnFolder(lines) ?? previous?.project ?? (cwd || localPath(meta.payload.cwd));
-  return { stat, item: {
+  const turn = turnFolder(lines);
+  const project = turn ?? previous?.project ?? (cwd || localPath(meta.payload.cwd));
+  // Only a terminal event in a verified Desktop main thread can authorize an idle desk.
+  const idleProject = signal?.idle && meta.payload.originator === 'Codex Desktop' && meta.payload.source === 'vscode'
+    ? projectKey(turn ?? localPath(meta.payload.cwd)) : undefined;
+  return { stat, idleProject, item: {
     id: publicId, root, thread: id, project, provider: 'codex', source: 'codex',
     name: (child ? '子成员' : 'Codex') + ' · ' + publicId.slice(-6),
     detail: 'Codex 桌面 · ' + (event.label ?? event.status),
@@ -267,22 +278,39 @@ async function read(fd: FileHandle, stat: Stats, id: string, cwd: string, cached
   } };
 }
 
-export function createSource(home: string): () => Promise<Activity[]> {
+export function createSource(home: string, projects?: ReadonlySet<string>): () => Promise<Activity[]> {
   let cache = new Map<string, Cached>();
   return async () => {
     const next = new Map<string, Cached>();
     const items: Activity[] = [];
-    for (const { id, rollout_path, cwd } of await candidates(home)) {
+    const cutoff = Math.floor((Date.now() - recent) / 1000);
+    const selected = new Set(Array.from(projects ?? [], p => projectKey(localPath(p))).filter(Boolean));
+    const rows = await candidates(home, selected.size ? 'linked' : 'recent');
+    let extras = 0;
+    for (const [index, { id, rollout_path, updated_at, cwd }] of rows.entries()) {
+      if (typeof updated_at !== 'number' || !Number.isSafeInteger(updated_at)) continue;
+      const folder = localPath(cwd);
+      const project = projectKey(folder);
+      const current = index < recentLimit && updated_at >= cutoff;
+      // Filter the index before opening any older rollout, including on cache hits.
+      if (!current && (extras >= 8 || !selected.has(project))) continue;
       const file = localPath(rollout_path);
       if (!file || typeof id !== 'string' || !uuid.test(id)) continue;
       // A file may be archived, replaced or mid-write between the query and the read.
       const row = await withRollout(home, file, id, (fd, stat) =>
-        read(fd, stat, id, localPath(cwd), cache.get(file))).catch(() => undefined);
+        read(fd, stat, id, folder, cache.get(file))).catch(() => undefined);
       if (!row) continue;
       const age = Date.now() - row.item.at;
-      if (age < 0 || age > recent) continue;
-      next.set(file, row);
+      if (age < 0 || row.item.at <= 0) continue;
       const item = { ...row.item };
+      if (selected.has(project) && row.idleProject === project && projectKey(item.project ?? '') === project)
+        item.codexIdle = true;
+      if (!current || age > recent) {
+        if (!item.codexIdle || extras >= 8) continue;
+        delete item.steps;
+        extras++;
+      }
+      next.set(file, row);
       if (item.live && age > 90_000) {
         item.live = false;
         item.status = '近期活动';
@@ -299,29 +327,58 @@ type Message = Conversation['messages'][number];
 const injected = /#\s*AGENTS\.md instructions|#\s*Context from my IDE setup|^\s*Message Type:\s*(?:NEW_TASK|MESSAGE|FINAL_ANSWER)/im;
 const wrapper = /<\s*\/?(?:instructions|environment_context|permissions|collaboration_mode|turn_aborted|subagent_notification|user_shell_command|command[-_]\w+|local-command-[\w-]+|system(?:[-_]\w+)?|developer(?:_message)?|multi_agent_\w+|injected_context|tool_result|bash-(?:input|stdout|stderr))\b/i;
 
-function message(line: string): Message | undefined {
-  // The model-facing user role also contains context injection and tool wrappers.
-  // Only the separate user_message UI event is evidence of human input.
-  if (!/"type"\s*:\s*"user_message"|"phase"\s*:\s*"(?:commentary|final_answer)"/.test(line)) return;
+function userVisible(p: Record<string, unknown>) {
+  return !hidden(p) && !p.recipient && (p.channel == null || p.channel === 'user') &&
+    (p.role == null || p.role === 'user') && (p.source == null || p.source === 'user');
+}
+
+type Receipts = Map<string, 'pending' | 'shown'>;
+
+function message(line: string, receipts: Receipts): Message | undefined {
+  if (!/"type"\s*:\s*"user_message"|"phase"\s*:\s*"(?:commentary|final_answer)"/.test(line) &&
+      !(receipts.size && /"type"\s*:\s*"input_text"/.test(line))) return;
   let row;
   try { row = JSON.parse(line); } catch { return; }
   const at = typeof row?.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
   const p = row?.payload;
   if (!p || hidden(row) || hidden(p) || !Number.isFinite(at) || at <= 0 || at > Date.now()) return;
-  const user = row.type === 'event_msg' && p.type === 'user_message' &&
-    !p.recipient && (p.channel == null || p.channel === 'user') &&
-    (p.role == null || p.role === 'user') && (p.source == null || p.source === 'user');
-  const body = user ? p.message : row.type === 'response_item' ? publicReply(p) : undefined;
+  const user = row.type === 'event_msg' && p.type === 'user_message' && userVisible(p);
+  let body = user ? p.message : row.type === 'response_item' ? publicReply(p) : undefined;
+  // The desktop queue can omit user_message. Model-facing user records otherwise stay private.
+  const input = row.type === 'response_item' && p.type === 'message' && p.role === 'user';
+  if (input) {
+    if (!receipts.size || !Array.isArray(p.content) || p.content.length !== 1) return;
+    const part = p.content[0];
+    // Match the native queue limit including a possible relay address.
+    if (part?.type !== 'input_text' || typeof part.text !== 'string' || part.text.length > 4000 + 256 ||
+        /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]/u.test(part.text)) return;
+    if ([row, p, part].some(x => !userVisible(x) || x.phase != null || x.private || x.public === false || x.truncated ||
+        (x.visibility != null && x.visibility !== 'public'))) return;
+    body = part.text;
+  }
   if (typeof body !== 'string' || injected.test(body) || wrapper.test(body)) return;
+  if (receipts.size && (input || user)) {
+    const hash = digest(body);
+    // Scan order is reversed. Pair one fallback with its UI event in either order.
+    const state = receipts.get(hash);
+    if (input) {
+      if (state !== 'pending') return;
+      receipts.set(hash, 'shown');
+    } else {
+      receipts.delete(hash);
+      if (state === 'shown') return;
+    }
+  }
   const text = safeMessage(body);
-  if (text) return { at, role: user ? 'user' : 'assistant', text };
+  if (text) return { at, role: user || input ? 'user' : 'assistant', text };
 }
 
-export async function conversation(home: string, thread: string, before?: number, linkedHash?: string): Promise<Conversation> {
+export async function conversation(home: string, thread: string, before?: number, linkedHash?: string,
+    queued?: ReadonlySet<string>): Promise<Conversation> {
   if (typeof thread !== 'string' || !uuid.test(thread) ||
       (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))) return { messages: [] };
   const linked = linkedHash !== undefined;
-  if (linked && linkedHash !== threadHash(thread)) return { messages: [] };
+  if (linked && linkedHash !== digest(thread)) return { messages: [] };
   const row = (await candidates(home, linked ? 'linked' : 'recent')).find(candidate => candidate.id === thread);
   const file = localPath(row?.rollout_path);
   if (!file) return { messages: [] };
@@ -334,7 +391,8 @@ export async function conversation(home: string, thread: string, before?: number
     const check = (size?: number) => read(fd, stat, thread, cwd, undefined, size, linked);
     const current = await check() ?? await check(4 * 1024 * 1024);
     if (!current || current.item.at <= 0 || current.item.at > Date.now() || (!linked && Date.now() - current.item.at > recent)) return;
-    return conversationPage(fd, before ?? stat.size, message);
+    const receipts: Receipts = new Map(Array.from(queued ?? [], hash => [hash, 'pending']));
+    return conversationPage(fd, before ?? stat.size, line => message(line, receipts));
   }).catch(() => undefined);
   return result ?? { messages: [] };
 }
