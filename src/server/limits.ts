@@ -29,13 +29,13 @@ export class PlanLimitsReader {
   private closed = false;
 
   /**
-   * @param claude the `claude` binary, or null when it isn't installed (nothing is ever shown)
+   * @param bin the `claude` binary, or null when it isn't installed (nothing is ever shown)
    * @param env environment for it (the office's own, minus anything that marks a child session)
    * @param wanted whether anyone is in the office to see the numbers; polls are skipped when not
    */
   constructor(
-    private claude: string | null,
-    private env: Record<string, string>,
+    protected bin: string | null,
+    protected env: Record<string, string>,
     private wanted: () => boolean,
     private onChange: (limits: PlanLimits) => void,
   ) {
@@ -58,7 +58,7 @@ export class PlanLimitsReader {
   }
 
   private schedule(ms: number) {
-    if (this.closed || !this.claude) return;
+    if (this.closed || !this.bin) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.read(), ms);
     this.timer.unref();
@@ -67,7 +67,7 @@ export class PlanLimitsReader {
   private async read() {
     if (!this.wanted()) return this.schedule(POLL_MS);
     this.running = true;
-    const answer = await ask(this.claude!, this.env);
+    const answer = await this.ask();
     this.running = false;
     this.lastRead = Date.now();
     if (this.closed) return;
@@ -86,7 +86,12 @@ export class PlanLimitsReader {
     this.schedule(next);
   }
 
-  private parse(answer: any): PlanLimits {
+  /** The CLI's answer, or null when it couldn't give one. */
+  protected ask(): Promise<unknown> {
+    return ask(this.bin!, this.env);
+  }
+
+  protected parse(answer: any): PlanLimits {
     const rl = answer?.rate_limits;
     const plan = typeof answer?.subscription_type === 'string' ? answer.subscription_type.slice(0, LABEL_MAX) : undefined;
     if (answer?.rate_limits_available === false || !rl || typeof rl !== 'object') {

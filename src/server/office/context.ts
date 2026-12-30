@@ -63,6 +63,8 @@ export interface BuildingServices {
   leaveOnMerge: LeaveOnMerge;
   ledger: Ledger;
   signins: SignIns;
+  /** The machine's Antigravity plan limits. */
+  agyLimits: PlanLimitsReader;
   /** The office's own Claude plan limits. */
   limits: PlanLimitsReader;
   /** Each account's own, once it runs on a Claude sign-in of its own. */

@@ -6,6 +6,8 @@ declare module '../store' {
     usage: UsageState;
     /** The Claude plan's 5-hour and weekly limits. */
     limits: PlanLimits;
+    /** The Antigravity plan's. */
+    agyLimits: PlanLimits;
   }
   interface Topics {
     usage: true;
@@ -20,6 +22,7 @@ export const usage: Slice = {
   init(s) {
     s.usage = { total: zeroUsage(), today: zeroUsage(), day: '', pauseHiring: false };
     s.limits = { windows: [], at: 0 };
+    s.agyLimits = { windows: [], at: 0 };
   },
   on: {
     welcome(s, m) {
@@ -33,6 +36,10 @@ export const usage: Slice = {
     },
     limits(s, m) {
       s.limits = m.state;
+      return ['limits'];
+    },
+    'limits.agy'(s, m) {
+      s.agyLimits = m.state;
       return ['limits'];
     },
   },
