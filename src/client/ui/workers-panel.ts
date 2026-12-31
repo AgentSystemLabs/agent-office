@@ -1,6 +1,8 @@
 // The workers list in the sidebar: every worker on your floor, what it's on, and what it has spent.
 // One that needs you goes to the top, in red, saying what it's asking and for how long.
 
+import { acknowledged } from '../acknowledge';
+import { acknowledgeButton } from '../ui/acknowledge-button';
 import { needyFirst } from '../nextup';
 import { store } from '../state';
 import { DESK_BY_ID } from '../../shared/layout';
@@ -13,7 +15,7 @@ export function renderWorkers(onOpen: (id: string) => void) {
   ul.replaceChildren();
   const workers = needyFirst(store.workers.values());
   for (const w of workers) {
-    const asking = w.status === 'needs_input' && !w.lost;
+    const asking = w.status === 'needs_input' && !acknowledged(w) && !w.lost;
     const provider = w.kind === 'agent' ? providerLabel(w.provider, store.project) : null;
     const providerKind = w.kind === 'agent' ? resolvedProvider(w.provider, store.project) : undefined;
     const usageState = w.kind === 'agent' ? providerUsageState(w.provider, store.project, w.usage) : undefined;
@@ -30,8 +32,9 @@ export function renderWorkers(onOpen: (id: string) => void) {
         h('span.dot', { style: `background:${w.color}` }),
         h('span.name', {}, w.name, sub ? h('span.sub', {}, sub) : null,
           usageState === 'tracked' && w.usage ? h('span.cost', { title: usageTitle(w.usage, providerKind) }, usageLabel(w.usage, providerKind)) : null),
-        w.lost ? h('span.pill.lost', { title: 'Its worktree was deleted outside agent-office: open it to fix it' }, 'worktree deleted') : h('span.pill', { class: w.status }, asking ? 'NEEDS YOU' : (STATUS_LABEL[w.status] ?? w.status)),
+        w.lost ? h('span.pill.lost', { title: 'Its worktree was deleted outside agent-office: open it to fix it' }, 'worktree deleted') : acknowledged(w) ? h('span.pill', {}, 'Acknowledged') : h('span.pill', { class: w.status }, asking ? 'NEEDS YOU' : (STATUS_LABEL[w.status] ?? w.status)),
         ask,
+        asking ? acknowledgeButton(() => w.id) : null,
       ),
     );
   }
@@ -40,5 +43,5 @@ export function renderWorkers(onOpen: (id: string) => void) {
   // standing at the Issues, PR and queue kiosks are listed but aren't counted.
   const hired = workers.filter((w) => !DESK_BY_ID.get(w.deskId)?.station).length;
   $('worker-count').textContent = hired ? String(hired) : '';
-  $('workers-panel').classList.toggle('needs-you-panel', workers.some((w) => w.status === 'needs_input'));
+  $('workers-panel').classList.toggle('needs-you-panel', workers.some((w) => w.status === 'needs_input' && !acknowledged(w)));
 }

@@ -17,6 +17,7 @@ import { aside, hintTitle, key, onE } from '../../core/hint';
 import { noOutline } from '../../core/outline';
 import type { Parts } from '../../core/parts';
 import { waitingInOrder } from '../../nextup';
+import { acknowledged } from '../../acknowledge';
 import { waitingOnSomeone } from '../../notify';
 import { renderTitle } from '../../shared/title';
 import { store } from '../../state';
@@ -46,6 +47,7 @@ export interface WorkerView {
   deskId: string;
   status: string;
   acked: boolean;
+  quiet?: boolean;
 }
 
 /** How close (meters) you stop a worker jumping, and how far you go before it starts again. */
@@ -142,7 +144,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         v = { model, laptop, deskId: w.deskId, status: '', acked: true };
         workerViews.set(w.id, v);
       }
-      if (v.status !== w.status || v.acked !== w.acked) {
+      const quiet = acknowledged(w);
+      if (v.status !== w.status || v.acked !== w.acked || v.quiet !== quiet) {
         // It just finished or started waiting on you (not already so when this page first saw it): ding (one that needs you has an alarm of its own, see features/needsyou), and notify if you're away.
         if (waitingOnSomeone(w) && v.status !== '' && w.status !== v.status) {
           if (w.status === 'done') sound.ding('done');
@@ -157,7 +160,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         }
         v.status = w.status;
         v.acked = w.acked;
-        v.model.setStatus(w.status, waitingOnSomeone(w));
+        v.quiet = quiet;
+        v.model.setStatus(quiet ? 'idle' : w.status, waitingOnSomeone(w));
         noOutline(v.model.root);
       }
       v.model.setAction(w.action);

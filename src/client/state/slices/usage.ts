@@ -8,6 +8,7 @@ declare module '../store' {
     limits: PlanLimits;
     /** The Antigravity plan's. */
     agyLimits: PlanLimits;
+    codexLimits: PlanLimits;
   }
   interface Topics {
     usage: true;
@@ -22,12 +23,15 @@ export const usage: Slice = {
   init(s) {
     s.usage = { total: zeroUsage(), today: zeroUsage(), day: '', pauseHiring: false };
     s.limits = { windows: [], at: 0 };
+    s.codexLimits = { windows: [], at: 0 };
     s.agyLimits = { windows: [], at: 0 };
   },
   on: {
     welcome(s, m) {
       s.usage = m.usage;
       s.limits = m.limits;
+      s.agyLimits = { windows: [], at: 0 };
+      s.codexLimits = { windows: [], at: 0 };
       return ['usage', 'limits'];
     },
     usage(s, m) {
@@ -36,6 +40,10 @@ export const usage: Slice = {
     },
     limits(s, m) {
       s.limits = m.state;
+      return ['limits'];
+    },
+    'limits.codex'(s, m) {
+      s.codexLimits = m.state;
       return ['limits'];
     },
     'limits.agy'(s, m) {

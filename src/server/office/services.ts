@@ -9,6 +9,7 @@ import { Services } from '../services.js';
 import { ImageProxy } from '../decor.js';
 import { Ledger } from '../usage.js';
 import { PlanLimitsReader } from '../limits.js';
+import { CodexLimitsReader } from '../codex-limits.js';
 import { AgyLimitsReader } from '../agy-limits.js';
 import { Webhook } from '../webhook.js';
 import { Machine } from '../machine.js';
@@ -105,6 +106,14 @@ export function createServices(ctx: Ctx): BuildingServices {
     (state) => ctx.broadcast({ t: 'limits.agy', state }),
   );
 
+  const codexLimits = new CodexLimitsReader(
+    resolveCommand('codex'),
+    childEnv(),
+    () => clients.size > 0,
+    (state) => ctx.broadcast({ t: 'limits.codex', state }),
+  );
+  const machineLimits = { 'limits.agy': agyLimits, 'limits.codex': codexLimits };
+
   // Slack / Discord pings for workers that need input or finish (set from ⚙️ Settings or --webhook).
   const webhook = new Webhook(cfg.dataDir, (workerId) => (workerId && ctx.workerFloor(workerId)?.def.name) || ctx.officeName, (state) => ctx.broadcast({ t: 'notify', state }));
   if (cfg.webhook !== undefined) {
@@ -134,7 +143,7 @@ export function createServices(ctx: Ctx): BuildingServices {
     });
   };
 
-  return { sky, themes, maps, prompts, leaveOnMerge, ledger, signins, limits, agyLimits, accountLimits, webhook, machine, limitsOf, pumpQueues };
+  return { sky, themes, maps, prompts, leaveOnMerge, ledger, signins, limits, machineLimits, accountLimits, webhook, machine, limitsOf, pumpQueues };
 }
 
 /** What's made once the floors are open: the SSH team, the tailnet, workers' web servers, pictures and upgrades. */

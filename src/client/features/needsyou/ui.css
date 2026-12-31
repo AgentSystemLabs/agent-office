@@ -2,6 +2,11 @@
    screen when one starts asking, and the pulse on what else says so (the top bar's button, the Workers panel). */
 .needs-you { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: stretch; max-width: min(640px, calc(100vw - 24px)); border: 3px solid var(--ink); border-radius: var(--radius); background: var(--bad); color: #fff; --rest: var(--shadow); box-shadow: var(--rest); animation: needs-you-in .3s cubic-bezier(.2, 1.4, .4, 1), needs-you-ring 1.6s ease-out .3s infinite; }
 .needs-you button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.needs-you { width: max-content; }
+@media (max-width: 520px) {
+  .needs-you .needs-you-icon, .needs-you .key { display: none; }
+  .needs-you .needs-you-go { flex-wrap: wrap; gap: 3px; }
+}
 .needs-you-go { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 6px 8px 14px; text-align: left; border-radius: 12px 0 0 12px; }
 .needs-you-go:hover, .needs-you-x:hover { background: rgba(43, 45, 66, .18); }
 .needs-you-icon { font-size: 26px; line-height: 1; animation: needs-you-wave 1.2s ease-in-out infinite; transform-origin: 50% 90%; }

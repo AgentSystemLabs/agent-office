@@ -2,14 +2,14 @@
  * What "a worker needs you" works out with nothing to draw: who just started asking, what the banner
  * says about them, and when to ring again. No three.js and no page here, so the tests run it as it is.
  */
-import type { WorkerInfo, WorkerStatus } from '../../../shared/protocol';
+import type { WorkerInfo } from '../../../shared/protocol';
 import { alertDetail } from '../../../shared/status';
 
 /** How long between reminders while a worker's still waiting on an answer nobody's looking at (ms). */
 export const REMIND_EVERY = 30_000;
 
-/** One wait of a worker's: asking something else later is another one. */
-export const waitKey = (w: WorkerInfo) => `${w.id}@${w.waitingSince ?? w.createdAt}`;
+export { waitKey } from '../../acknowledge';
+import { waitKey } from '../../acknowledge';
 
 /** Nobody has its terminal open, so nobody's answering it. */
 export const unattended = (w: WorkerInfo) => w.viewers.length === 0;
@@ -46,15 +46,16 @@ export function bannerText(asking: readonly WorkerInfo[], now: number): BannerTe
 
 /** Tells a worker that has just stopped to ask something from one that was asking already when the page first saw it. */
 export class Fresh {
-  private last = new Map<string, WorkerStatus>();
+  private last = new Map<string, string>();
 
   /** The workers that started needing you since the last look. */
   take(workers: ReadonlyMap<string, WorkerInfo>): WorkerInfo[] {
     const out: WorkerInfo[] = [];
     for (const w of workers.values()) {
       const before = this.last.get(w.id);
-      this.last.set(w.id, w.status);
-      if (before !== undefined && before !== w.status && w.status === 'needs_input') out.push(w);
+      const current = w.status === 'needs_input' ? waitKey(w) : w.status;
+      this.last.set(w.id, current);
+      if (before !== undefined && before !== current && w.status === 'needs_input') out.push(w);
     }
     // Gone, or on a floor you've left: new to the page if it comes back.
     for (const id of this.last.keys()) if (!workers.has(id)) this.last.delete(id);

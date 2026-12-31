@@ -94,4 +94,5 @@ export type UsageServerMsg =
   | { t: 'usage'; state: UsageState }
   | { t: 'limits'; state: PlanLimits }
   /** The machine's Antigravity plan limits (see server/agy-limits.ts), the same for everyone. */
-  | { t: 'limits.agy'; state: PlanLimits };
+  | { t: 'limits.agy'; state: PlanLimits }
+  | { t: 'limits.codex'; state: PlanLimits };

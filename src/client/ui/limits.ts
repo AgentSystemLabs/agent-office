@@ -34,10 +34,11 @@ function windowRow(w: PlanWindow, now: number): HTMLElement[] {
   ];
 }
 
-/** The Claude and Antigravity plans' 5-hour and weekly limits, under the workers. Click to read them again. */
+/** The Claude, Codex and Antigravity plans' 5-hour and weekly limits, under the workers. Click to read them again. */
 export function renderLimits() {
   const plans = [
     { title: 'Claude limits', s: store.limits },
+    { title: 'Codex limits', s: store.codexLimits },
     { title: 'Antigravity limits', s: store.agyLimits },
   ].filter((p) => p.s.windows.length);
   const el = $('limits');

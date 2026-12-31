@@ -5,6 +5,6 @@ import type { HandlerMap } from './types.js';
 export const usageHandlers = {
   'limits.refresh'(ctx, c) {
     ctx.limitsOf(c).refresh();
-    ctx.agyLimits.refresh();
+    for (const reader of Object.values(ctx.machineLimits)) reader.refresh();
   },
 } satisfies HandlerMap<UsageClientMsg>;

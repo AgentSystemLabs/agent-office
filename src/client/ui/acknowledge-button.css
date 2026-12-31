@@ -1,0 +1,5 @@
+.needs-you .needs-you-ack, .workers .needs-you-ack, .lite-worker .needs-you-ack {
+  align-self: center; flex: none; margin: 5px; border: 2px solid var(--ink); border-radius: 8px;
+  padding: 6px 9px; font: inherit; font-size: 13px; font-weight: 900; background: white; color: var(--ink); cursor: pointer;
+}
+.needs-you-ack:hover { text-decoration: underline; }
