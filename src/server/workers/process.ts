@@ -1,6 +1,6 @@
 // Starting things for the workers: which shell, where a command is, how to run one without
 // blocking the office, and the install's own bin/ scripts and the commands that run them.
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,32 @@ export function shellRun(line: string): string[] {
   return WIN && !process.env.SHELL ? ['/d', '/s', '/c', line] : ['-l', '-i', '-c', line];
 }
 
+/**
+ * What to start for a command and its arguments without a shell. On Windows npm installs a command as
+ * a `.cmd` that calls the real program, and Node refuses to start a `.cmd` itself (`spawn EINVAL`,
+ * since the CVE-2024-27980 fix). Through cmd.exe instead, quotes and line breaks in the arguments
+ * would be cmd's to interpret. So this reads which program the shim calls: an .exe, or a script for
+ * node. Anything else, and everything off Windows, comes back as it was.
+ */
+export function direct(file: string, args: string[], win = WIN): { file: string; args: string[] } {
+  if (!win || !/\.(cmd|bat)$/i.test(file)) return { file, args };
+  let shim: string;
+  try {
+    shim = readFileSync(file, 'utf8');
+  } catch {
+    return { file, args };
+  }
+  const dir = path.dirname(file);
+  // The last thing it does: "%dp0%\…\claude.exe" %*, or "%_prog%" "%dp0%\…\cli.js" %*
+  const call = /(?:^|&)[ \t]*("%_prog%"[ \t]+)?"%(?:~dp0|dp0%)\\?([^"%\r\n]+\.(exe|[cm]?js))"[ \t]+%\*[ \t]*$/im.exec(shim.replace(/\r/g, ''));
+  if (!call || !!call[1] === (call[3].toLowerCase() === 'exe')) return { file, args };
+  const target = path.join(dir, ...call[2].split('\\'));
+  if (!existsSync(target)) return { file, args };
+  if (!call[1]) return { file: target, args };
+  const node = path.join(dir, 'node.exe');
+  return { file: existsSync(node) ? node : process.execPath, args: [target, ...args] };
+}
+
 export function resolveCommand(cmd: string): string | null {
   // Windows runs files by extension: `claude` is really claude.exe / claude.cmd. An npm shim with
   // no extension is a sh script the console can't run, so only take it when asked for by name.
@@ -36,7 +62,9 @@ export function resolveCommand(cmd: string): string | null {
     for (const ext of exts) {
       try {
         accessSync(p + ext, constants.X_OK);
-        return p + ext;
+        // An npm shim around an .exe is that .exe, for everything that starts it (see direct).
+        const real = direct(p + ext, []);
+        return real.args.length ? p + ext : real.file;
       } catch {
         // keep looking
       }

@@ -5,6 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import { direct } from './workers/process.js';
 import type { WorkerTask } from '../shared/protocol.js';
 
 /** What a worker has been asked and has been doing lately. */
@@ -99,7 +100,7 @@ export class TaskNamer {
 
   private async generate(ctx: TaskContext): Promise<WorkerTask | null> {
     if (!this.enabled) return null;
-    const out = await run(this.claude!, this.env, this.system(), describe(ctx));
+    const out = await run(this.claude!, this.env, this.system(), describe(ctx)).catch(() => null); // one that can't even be started counts as a failure
     const task = out === null ? null : parse(out);
     if (task) this.fails = 0;
     else if (++this.fails >= FAILS_BEFORE_BACKOFF) {
@@ -149,11 +150,13 @@ function run(claude: string, env: Record<string, string>, system: string, input:
       clearTimeout(timer);
       resolve(v);
     };
-    const child = spawn(claude, args, {
+    const { file, args: argv } = direct(claude, args);
+    const child = spawn(file, argv, {
       // A neutral directory, so it doesn't pick up the project's CLAUDE.md.
       cwd: os.tmpdir(),
       env: { ...env, MAX_THINKING_TOKENS: '0' },
       stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
     });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
