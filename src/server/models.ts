@@ -2,6 +2,7 @@
 // reasoning efforts it takes, where the CLI says. Each is asked without a shell, and only what
 // looks like a model gets through.
 import { spawn } from 'node:child_process';
+import { direct } from './workers/process.js';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -38,7 +39,8 @@ const runModelCommand: ModelCommandRunner = async (file, args, options) => {
   const fd = openSync(out, 'w', 0o600);
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(file, args, { cwd: options.cwd, timeout: options.timeout, stdio: ['ignore', fd, 'ignore'] });
+      const run = direct(file, args);
+      const child = spawn(run.file, run.args, { cwd: options.cwd, timeout: options.timeout, stdio: ['ignore', fd, 'ignore'], windowsHide: true });
       child.on('error', reject);
       child.on('close', (code, signal) => (code === 0 ? resolve() : reject(new Error(`ended with ${signal ?? code}`))));
     });

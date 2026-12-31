@@ -5,6 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import { direct } from './workers/process.js';
 import type { PlanLimits, PlanWindow } from '../shared/protocol.js';
 
 const POLL_MS = 2 * 60_000;
@@ -67,7 +68,7 @@ export class PlanLimitsReader {
   private async read() {
     if (!this.wanted()) return this.schedule(POLL_MS);
     this.running = true;
-    const answer = await ask(this.claude!, this.env);
+    const answer = await ask(this.claude!, this.env).catch(() => null); // one that can't even be started counts as no answer
     this.running = false;
     this.lastRead = Date.now();
     if (this.closed) return;
@@ -130,7 +131,8 @@ function ask(claude: string, env: Record<string, string>): Promise<any> {
   return new Promise((resolve) => {
     let settled = false;
     let buf = '';
-    const child = spawn(claude, args, { cwd: os.tmpdir(), env, stdio: ['pipe', 'pipe', 'ignore'] });
+    const run = direct(claude, args);
+    const child = spawn(run.file, run.args, { cwd: os.tmpdir(), env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     const finish = (v: any) => {
       if (settled) return;
       settled = true;
