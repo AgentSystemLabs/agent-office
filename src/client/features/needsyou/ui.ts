@@ -1,4 +1,5 @@
 import './ui.css';
+import { acknowledgeButton } from '../../ui/acknowledge-button';
 import { h } from '../../ui/dom';
 import type { BannerText } from './logic';
 
@@ -25,7 +26,7 @@ export class Banner {
   ) {
     this.go = h('button.needs-you-go', { type: 'button', onclick: () => this.shown && hooks.go(this.shown.id) });
     const x = h('button.needs-you-x', { type: 'button', 'aria-label': 'Hide', title: 'Hide until another worker needs you', onclick: () => hooks.hide() }, '✕');
-    this.el = h('div.needs-you.hidden', { role: 'status', 'aria-live': 'polite' }, this.go, x);
+    this.el = h('div.needs-you.hidden', { role: 'status', 'aria-live': 'polite' }, this.go, acknowledgeButton(() => this.shown?.id), x);
     this.edge = h('div.needs-you-flash', { 'aria-hidden': 'true' });
     this.edge.addEventListener('animationend', () => this.edge.classList.remove('on'));
     hud.append(this.el, this.edge);

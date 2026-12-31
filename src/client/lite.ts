@@ -4,6 +4,8 @@
 // and the task queue. You're in the office as someone on the 2D view (PeerInfo.lite), not standing
 // anywhere in it.
 
+import { acknowledged, syncAcknowledgments } from './acknowledge';
+import { acknowledgeButton } from './ui/acknowledge-button';
 import { Net } from './net';
 import { AVATAR_COLORS, loadProfile, loadSettings, saveProfile, store } from './state';
 import { randomLook } from '../shared/avatar';
@@ -137,16 +139,20 @@ function renderWorkers() {
   renderTitle();
 }
 
+
+syncAcknowledgments(() => store.emit('workers'));
+
 function workerCard(w: WorkerInfo): HTMLElement {
   const desk = DESK_BY_ID.get(w.deskId);
   const waiting = waitingOnSomeone(w);
+  const quiet = acknowledged(w);
   const asleep = isAsleep(w.status);
   const badge = w.kind === 'agent' ? modelBadge(w.provider, w.model, w.effort, w.usage?.model) : undefined;
   const task = w.task?.name ?? w.title ?? (w.prompt ? clip(w.prompt, 90) : undefined);
   // What it's asking, doing or did, in a line.
   const now = w.lost
     ? '🌿 Its worktree was deleted outside agent-office: open it to fix it'
-    : w.status === 'needs_input'
+    : quiet ? undefined : w.status === 'needs_input'
       ? `🙋 ${w.activity ?? 'Waiting on an answer'}`
       : asleep
         ? '💤 Asleep: open it to wake it up'
@@ -162,7 +168,7 @@ function workerCard(w: WorkerInfo): HTMLElement {
   ].filter(Boolean);
   return h(
     'li.lite-worker',
-    { class: `${w.status}${waiting ? ' waiting' : ''}` },
+    { class: `${quiet ? 'quiet' : w.status}${waiting ? ' waiting' : ''}` },
     h(
       'button.lite-card',
       { type: 'button', onclick: () => openWorker(w.id), 'aria-label': `${w.name}, ${STATUS_LABEL[w.status] ?? w.status}: open its terminal` },
@@ -175,8 +181,9 @@ function workerCard(w: WorkerInfo): HTMLElement {
         now ? h('span.lite-now', {}, now) : null,
         h('span.lite-sub', {}, sub.join(' · ')),
       ),
-      h('span.lite-state', {}, h('span.pill', { class: w.status }, STATUS_LABEL[w.status] ?? w.status), waiting && w.waitingSince ? h('small', {}, timeAgo(w.waitingSince)) : null),
+      h('span.lite-state', {}, quiet ? h('span.pill', {}, 'Acknowledged') : h('span.pill', { class: w.status }, STATUS_LABEL[w.status] ?? w.status), waiting && w.waitingSince ? h('small', {}, timeAgo(w.waitingSince)) : null),
     ),
+    waiting && w.status === 'needs_input' && !w.lost ? acknowledgeButton(() => w.id) : null,
     // One that's asking something is answered in its terminal, where the question is.
     asleep || w.lost || w.status === 'needs_input' ? null : h('button.btn.lite-say', { type: 'button', title: `Send ${w.name} a prompt`, 'aria-label': `Send ${w.name} a prompt`, onclick: () => promptWorker(w.id) }, '✍️'),
   );

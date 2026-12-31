@@ -19,7 +19,7 @@ import { mapNews } from './handlers/settings.js';
  */
 export function onConnection(ctx: Ctx, ws: WebSocket, url: URL, session: Session) {
   const { cfg, accounts, clients, chat, building, floors, maps, team, upgrader, ledger, webhook, machine, sky, themes, prompts, leaveOnMerge, signins } = ctx;
-  const { sendTo, broadcast, floorInfos, floorsChanged, arrivalFloor, meOf, accountsChanged, limitsOf } = ctx;
+  const { sendTo, broadcast, floorInfos, floorsChanged, arrivalFloor, meOf, accountsChanged, limitsOf, machineLimits } = ctx;
   const id = randomBytes(5).toString('hex');
   // Back on the floor they were on before a reload, a restart or closing the tab, else the first floor.
   const wanted = url.searchParams.get('floor');
@@ -95,6 +95,10 @@ export function onConnection(ctx: Ctx, ws: WebSocket, url: URL, session: Session
     floor.workers.wakeAll();
   }
   limitsOf(client).refresh();
+  for (const t of Object.keys(machineLimits) as (keyof typeof machineLimits)[]) {
+    if (machineLimits[t].state.windows.length) sendTo(client, { t, state: machineLimits[t].state });
+    machineLimits[t].refresh();
+  }
   if (account) {
     sendTo(client, { t: 'signins', state: signins.state(account.id) });
     void signins.look(account.id);

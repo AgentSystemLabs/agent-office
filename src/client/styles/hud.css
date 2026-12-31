@@ -76,6 +76,7 @@
 /* Claude plan limits: the 5-hour session and the week */
 .side .limits { flex: none; cursor: pointer; font-size: 12px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; }
 .limits h3 { margin-bottom: 2px; }
+.limits .meter + h3 { margin-top: 8px; }
 .limits .plan { margin-left: auto; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); font-weight: 800; }
 .limits .row { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .limits .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

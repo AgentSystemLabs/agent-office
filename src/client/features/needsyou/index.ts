@@ -11,6 +11,7 @@ import { needingYou } from '../../nextup';
 import { store } from '../../state';
 import { $ } from '../../ui/dom';
 import { bannerText, Fresh, Reminders, waitKey } from './logic';
+import { acknowledged, syncAcknowledgments } from '../../acknowledge';
 import { Banner } from './ui';
 import { Beacon } from './world';
 
@@ -53,7 +54,8 @@ export function installNeedsYou(ctx: Ctx, parts: Pick<Parts, 'views' | 'waiting'
       }
     }
     for (const [id, b] of beacons) {
-      if (store.workers.get(id)?.status === 'needs_input') continue;
+      const worker = store.workers.get(id);
+      if (worker?.status === 'needs_input' && !acknowledged(worker)) continue;
       b.dispose();
       beacons.delete(id);
     }
@@ -67,6 +69,7 @@ export function installNeedsYou(ctx: Ctx, parts: Pick<Parts, 'views' | 'waiting'
     paintBanner();
   }
   store.on('workers', sync);
+  syncAcknowledgments(() => store.emit('workers'));
 
   // Another floor's workers: whoever's asking there has a wait of their own before the first reminder.
   store.on('floor', () => reminders.quiet());

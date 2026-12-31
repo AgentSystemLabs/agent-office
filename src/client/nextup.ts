@@ -32,7 +32,8 @@ export function needingYou(workers: Iterable<WorkerInfo>): (WorkerInfo & { statu
  */
 export function needyFirst(workers: Iterable<WorkerInfo>): WorkerInfo[] {
   const all = [...workers];
-  return [...needingYou(all), ...all.filter((w) => w.status !== 'needs_input').sort((a, b) => a.createdAt - b.createdAt)];
+  const asking: Set<WorkerInfo> = new Set(needingYou(all));
+  return [...asking, ...all.filter((w) => !asking.has(w)).sort((a, b) => a.createdAt - b.createdAt)];
 }
 
 /**

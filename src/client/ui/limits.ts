@@ -34,14 +34,25 @@ function windowRow(w: PlanWindow, now: number): HTMLElement[] {
   ];
 }
 
-/** The Claude plan's 5-hour session and weekly limits, under the workers. Click to read them again. */
+/** The Claude, Codex and Antigravity plans' 5-hour and weekly limits, under the workers. Click to read them again. */
 export function renderLimits() {
-  const s = store.limits;
+  const plans = [
+    { title: 'Claude limits', s: store.limits },
+    { title: 'Codex limits', s: store.codexLimits },
+    { title: 'Antigravity limits', s: store.agyLimits },
+  ].filter((p) => p.s.windows.length);
   const el = $('limits');
-  el.classList.toggle('hidden', !s.windows.length);
-  if (!s.windows.length) return;
+  el.classList.toggle('hidden', !plans.length);
+  if (!plans.length) return;
   const now = Date.now();
-  const plan = s.plan ? s.plan.charAt(0).toUpperCase() + s.plan.slice(1) : '';
-  el.replaceChildren(h('h3', {}, 'Claude limits', plan ? h('span.plan', {}, plan) : null, panelHide('limits')), ...s.windows.flatMap((w) => windowRow(w, now)));
-  if (now - s.at > STALE_MS) el.append(h('div.row.muted', {}, `As of ${new Date(s.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`));
+  el.replaceChildren(
+    ...plans.flatMap(({ title, s }, i) => {
+      const plan = s.plan ? s.plan.charAt(0).toUpperCase() + s.plan.slice(1) : '';
+      return [
+        h('h3', {}, title, plan ? h('span.plan', {}, plan) : null, i === 0 ? panelHide('limits') : null),
+        ...s.windows.flatMap((w) => windowRow(w, now)),
+        ...(now - s.at > STALE_MS ? [h('div.row.muted', {}, `As of ${new Date(s.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`)] : []),
+      ];
+    }),
+  );
 }

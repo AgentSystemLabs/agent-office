@@ -1,3 +1,5 @@
+import { acknowledge } from '../src/client/acknowledge';
+import { needyFirst, needingYou, waitingInOrder } from '../src/client/nextup';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bannerText, Fresh, Reminders, REMIND_EVERY, waited, waitKey } from '../src/client/features/needsyou/logic.js';
@@ -106,4 +108,21 @@ test('a page that comes up with someone asking already waits a whole turn before
   assert.equal(r.due(asking, 500_000), false);
   assert.equal(r.due(asking, 500_000 + REMIND_EVERY - 1), false);
   assert.equal(r.due(asking, 500_000 + REMIND_EVERY), true);
+});
+
+test('acknowledgment clears only this request, leaves the worker accessible and re-arms on the next wait', () => {
+  const a = worker('ack-a', 'needs_input', { waitingSince: 123, acked: true });
+  const b = worker('ack-b', 'needs_input', { waitingSince: 234 });
+  const fresh = new Fresh();
+  fresh.take(floor(a, b));
+  assert.deepEqual(needingYou([a, b]), [a, b]);
+  acknowledge(a);
+  assert.deepEqual(needingYou([{ ...a, activity: 'still waiting' }, b]), [b]);
+  assert.deepEqual(needyFirst([a, b]), [b, a]);
+  assert.deepEqual(waitingInOrder([a]), []);
+  assert.equal(a.status, 'needs_input');
+  const next = { ...a, waitingSince: 345 };
+  assert.deepEqual(fresh.take(floor(next, b)), [next]);
+  assert.deepEqual(needingYou([next, b]), [b, next]);
+  assert.deepEqual(waitingInOrder([worker(a.id, 'done')]).map((w) => w.id), [a.id]);
 });
